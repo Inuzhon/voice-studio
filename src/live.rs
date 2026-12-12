@@ -1,4 +1,5 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
+pub(crate) mod pilot;
 use crate::{arg, catalog::Entry, studio::Studio, team::Author};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};

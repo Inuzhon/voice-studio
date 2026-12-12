@@ -7,6 +7,7 @@ mod delivery;
 mod editor;
 #[cfg(test)]
 mod editor_tests;
+mod emotion;
 mod leads;
 mod live;
 mod night;
@@ -54,6 +55,7 @@ fn api(
             info["story"] = json!({"groups":story.groups,"mapped":story.mapped,"direct":story.direct,"heard":st.heard.lock().unwrap().order.len()});
             if author.owner() {
                 info["leads"] = json!(st.config.root.join("lead-cast/results.json").is_file());
+                info["pilot"] = json!(st.config.root.join("prologue/pilot.json").is_file());
                 info["providers"] = cloud::status();
             }
             if !author.owner() {
@@ -66,6 +68,8 @@ fn api(
         "members" => access.manage(author, v),
         "provider" => cloud::manage(author, v),
         "actors" => cloud::actors::api(st, author, v, upload),
+        "emotion" => emotion::inspect(st, id),
+        "pilot" if author.owner() => live::pilot::report(st),
         "leadReport" => leads::results(st),
         "live" | "liveStatus" => live::api(st, author, v),
         "review" | "save" => team::write(st, author, v, access.enabled),
@@ -472,6 +476,10 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
         (serde_json::from_slice(&body)?, None)
     };
     author.allow(&v)?;
+    if v["op"] == "pilotAudio" {
+        ensure!(author.owner(), "Только для владельца");
+        return Ok(("audio/wav", live::pilot::listen(st, arg(&v, "id")?)?));
+    }
     if v["op"] == "leadAudio" {
         ensure!(author.owner(), "Только для владельца");
         return Ok(("audio/wav", leads::listen(st, &v)?));
@@ -579,6 +587,9 @@ fn open(port: u16) -> Result<()> {
 }
 fn main() -> Result<()> {
     let config = Config::load()?;
+    if std::env::args().nth(1).as_deref() == Some("--prologue") {
+        return emotion::run(Studio::new(config)?.as_ref());
+    }
     if std::env::args().nth(1).as_deref() == Some("--leads") {
         return leads::run(
             Studio::new(config)?.as_ref(),

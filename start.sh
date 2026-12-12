@@ -10,11 +10,13 @@ VIctory · Студия озвучки
 
   --team      Командный режим (по умолчанию)
   --local     Только на этом компьютере
-  --no-open   Не открывать браузер
-  --qwen-night   Сравнить две серии Qwen на CPU и выйти
-  --compare-qwen Пересчитать оценки Qwen и выйти
-  --leads report Пересчитать оценки Люсии и Джейсона без синтеза
-  -h, --help  Показать справку без сборки и запуска
+  --no-open   Браузер не открывается
+  --qwen-night   Сравнение двух серий Qwen на CPU с выходом
+  --compare-qwen Пересчёт оценок Qwen с выходом
+  --leads report Пересчёт оценок Люсии и Джейсона без синтеза
+  --prologue verify   Проверка активной озвучки пролога
+  --prologue restore  Проверка возврата прежней озвучки (--activate для записи)
+  -h, --help  Справка без сборки и запуска
 
 Если программа отсутствует или устарела, понадобится Windows Cargo.
 В WSL скрипт работает из копии проекта на диске Windows.
@@ -60,7 +62,7 @@ if [ "$build" = yes ]; then
 fi
 
 case "${1-}" in
-    --leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
+    --prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
         exec "$exe" "$@" ;;
 esac
 if [ "$open" = no ]; then

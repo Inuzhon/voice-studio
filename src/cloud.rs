@@ -128,6 +128,7 @@ struct Settings {
 pub struct Order {
     provider: String,
     options: Settings,
+    tag: String,
     fingerprint: blake3::Hash,
 }
 fn encoded(text: &str) -> String {
@@ -240,20 +241,38 @@ pub fn prepare(author: &Author, engine: &str, v: &Value, text: &str) -> Result<O
     );
     let options: Settings =
         serde_json::from_value(v["cloud"].clone()).context("Выбери модель и голос")?;
-    build(engine, &options, text, "")?;
+    let tag = v["emotionTag"].as_str().unwrap_or("");
+    ensure!(
+        tag.is_empty()
+            || (engine == ELEVEN
+                && matches!(
+                    options.model.as_str(),
+                    "eleven_v3" | "eleven_v4" | "eleven_v4_turbo"
+                )
+                && tag.len() <= 32
+                && tag.bytes().all(|c| c.is_ascii_lowercase() || c == b' ')),
+        "Подача доступна для Eleven v3 и v4"
+    );
+    build(engine, &options, &crate::emotion::prompt(text, tag), "")?;
     let key = vault::read(engine)?;
     Ok(Some(Box::new(Order {
         provider: engine.into(),
         options,
+        tag: tag.into(),
         fingerprint: blake3::hash(key.as_bytes()),
     })))
 }
 impl Order {
     pub fn label(&self) -> String {
-        format!(
+        let label = format!(
             "{} · {} · {}",
             self.provider, self.options.model, self.options.voice
-        )
+        );
+        if self.tag.is_empty() {
+            label
+        } else {
+            format!("{label} · [{}]", self.tag)
+        }
     }
     pub fn render(&self, text: &str, out: &Path) -> Result<()> {
         self.render_inner(text, out, false).map(|_| ())
@@ -264,7 +283,12 @@ impl Order {
             blake3::hash(key.as_bytes()) == self.fingerprint,
             "Ключ изменён. Подтверди отправку заново."
         );
-        let req = build(&self.provider, &self.options, text, &key)?;
+        let req = build(
+            &self.provider,
+            &self.options,
+            &crate::emotion::prompt(text, &self.tag),
+            &key,
+        )?;
         let (data, cost) = if metered {
             req.metered()?
         } else {

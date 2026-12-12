@@ -285,7 +285,7 @@ fn scan(st: &Studio, save: bool) -> Result<()> {
     Ok(())
 }
 
-fn prepared(st: &Studio) -> Result<[Value; 2]> {
+pub(crate) fn prepared(st: &Studio) -> Result<[Value; 2]> {
     let rows: [Value; 2] = serde_json::from_slice(
         &fs::read(st.config.root.join(DIR).join("profiles.json"))
             .context("Сначала выполни --leads prepare")?,
