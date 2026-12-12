@@ -15,6 +15,7 @@ interface Session {
   setEngine: (engine: string) => void
   setReference: (ref: string) => void
   setEmotion: (id: string, tag: string) => void
+  setPreset: (preset: string) => void
   selectCloud: (provider: string, model?: string, voice?: string) => void
   updateModels: (provider: string, list: Model[]) => void
   updateActors: (actors: Voice[]) => void
@@ -66,6 +67,13 @@ export const useGeneration = create<Session>((set, get) => ({
   setEngine: (engine) => set({ engine, cloud: null }),
   setReference: (reference) => set({ reference }),
   setEmotion: (id, tag) => set({ emotion: { id, tag } }),
+  setPreset(preset) {
+    const cloud = get().cloud
+    if (cloud?.provider !== eleven || cloud.model !== 'eleven_v4' || !cloud.voice.trim()) return
+    if (!remember('v4/' + cloud.voice.trim(), preset || null))
+      throw Error('Не удалось сохранить режим для этого голоса')
+    set({ cloud: { ...cloud, preset } })
+  },
   selectCloud(provider, model, voice) {
     const choices = get().models[provider]
     const requested = model ?? read(provider)
@@ -80,7 +88,17 @@ export const useGeneration = create<Session>((set, get) => ({
         : (option.voices.find((x) => x.startsWith('ru-RU-')) ?? option.voices[0] ?? ''))
     remember(provider, option.id)
     if (voice !== undefined) remember(voiceKey, voice)
-    set({ cloud: { provider, model: option.id, voice: value, format: option.format } })
+    const preset =
+      provider === eleven && option.id === 'eleven_v4' ? read<string>('v4/' + value.trim()) : null
+    set({
+      cloud: {
+        provider,
+        model: option.id,
+        voice: value,
+        format: option.format,
+        ...(preset ? { preset } : {}),
+      },
+    })
   },
   updateModels(provider, list) {
     if (!list.length) throw Error('Пустой каталог')

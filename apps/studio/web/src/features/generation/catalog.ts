@@ -19,6 +19,19 @@ export interface CloudChoice {
   model: string
   format: Model['format']
   voice: string
+  preset?: string
+}
+export const presets = [
+  { id: 'base', label: 'Базовый', stability: 50, similarity: 75 },
+  { id: 'match', label: 'Сходство', stability: 50, similarity: 95 },
+  { id: 'express', label: 'Свободный', stability: 30, similarity: 95 },
+  { id: 'steady', label: 'Стабильный', stability: 75, similarity: 95 },
+  { id: 'plain', label: 'Без подсказки', stability: 50, similarity: 95 },
+]
+export function presetFor(choice: CloudChoice | null) {
+  return choice?.provider === eleven && choice.model === 'eleven_v4'
+    ? presets.find((p) => p.id === choice.preset)
+    : undefined
 }
 const gemini = ['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Aoede']
 const model = (id: string, voices: string[], format: Model['format'] = 'mp3'): Model => ({
@@ -86,11 +99,17 @@ export const acting: Record<string, string> = {
   serious: 'Серьёзно',
   tired: 'Устало',
   hesitant: 'Нерешительно',
+  excited: 'В восторге',
+  impatient: 'Нетерпеливо',
+  playful: 'Игриво',
+  relieved: 'С облегчением',
 }
 
 export function acceptsDirection(choice: CloudChoice | null) {
   return (
-    choice?.provider === eleven && ['eleven_v4', 'eleven_v4_turbo', 'eleven_v3'].includes(choice.model)
+    choice?.provider === eleven &&
+    ['eleven_v4', 'eleven_v4_turbo', 'eleven_v3'].includes(choice.model) &&
+    presetFor(choice)?.id !== 'plain'
   )
 }
 
@@ -103,9 +122,13 @@ export function consentText(choice: CloudChoice, texts: string[]) {
   if (!texts.length || texts.some((t) => !t.trim() || [...t].length > 5000))
     throw Error('Проверь длину каждой фразы. Максимум 5000 символов.')
   const total = texts.reduce((n, t) => n + [...t].length, 0)
+  const preset = presetFor(choice)
   return [
     choice.provider + ' · ' + choice.model,
     'Голос ' + choice.voice,
+    preset
+      ? preset.label + ' · стабильность ' + preset.stability + ' · сходство ' + preset.similarity
+      : '',
     'Запросов — ' + texts.length + ', символов — ' + total + '. Возможна оплата по тарифу.',
     texts.length === 1 ? texts[0] : '',
     'Отправить текст для синтеза? Исходное аудио и профиль останутся на компьютере.',

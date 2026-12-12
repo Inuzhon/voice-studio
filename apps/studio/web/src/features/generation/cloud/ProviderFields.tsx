@@ -2,7 +2,16 @@ import { useState } from 'react'
 import { KeyRound, AudioLines, RefreshCw, Pin } from 'lucide-react'
 import { api } from '@/shared/api'
 import { useStudio, notice } from '@/app/store'
-import { type Model, type Voice, eleven, router, fish, acceptsDirection } from '../catalog'
+import {
+  type Model,
+  type Voice,
+  eleven,
+  router,
+  fish,
+  acceptsDirection,
+  presets,
+  presetFor,
+} from '../catalog'
 import { readPin, pinChoice, useGeneration } from '../store'
 import { useTask } from '../hooks'
 import { Emotion } from './Emotion'
@@ -10,6 +19,7 @@ import { Emotion } from './Emotion'
 export function ProviderFields() {
   const { models, names, cloud, reference, selectCloud, updateModels, updateActors } = useGeneration()
   const row = useStudio((s) => s.row)
+  const setPreset = useGeneration((s) => s.setPreset)
   const open = useStudio((s) => s.setDialog)
   const connected = useStudio((s) => s.info?.providers?.[cloud?.provider ?? ''])
   const { busy, run } = useTask()
@@ -87,6 +97,35 @@ export function ProviderFields() {
           {connected ? 'Ключи' : 'Добавить ключ'}
         </button>
       </div>
+      {provider === eleven && model === 'eleven_v4' && voice.trim() && (
+        <div className="gen-stack">
+          <div>
+            <label htmlFor="gen-preset">Подача</label>
+            <select
+              id="gen-preset"
+              value={presetFor(cloud)?.id ?? ''}
+              onChange={(e) => {
+                try {
+                  setPreset(e.target.value)
+                } catch (err) {
+                  notice(String(err), true)
+                }
+              }}
+            >
+              <option value="">Настройки ElevenLabs</option>
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label} · {p.stability} / {p.similarity}
+                </option>
+              ))}
+            </select>
+          </div>
+          <small>
+            Стабильность / сходство. Выбор сохраняется для этого голоса в браузере.
+            {presetFor(cloud)?.id === 'plain' ? ' Эмоция отключена.' : ' Эмоцию выбери отдельно.'}
+          </small>
+        </div>
+      )}
       {row?.status === 'single' && acceptsDirection(cloud) && <Emotion key={row.id} id={row.id} />}
       {reference.startsWith('profile:') && (
         <div className="gen-stack">

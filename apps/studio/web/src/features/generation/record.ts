@@ -1,7 +1,7 @@
 import { api } from '@/shared/api'
 import { useStudio, notice } from '@/app/store'
 import type { Draft, Settings, ListItem } from '@/shared/types'
-import { acceptsDirection, consentText, directionFor, type CloudChoice } from './catalog'
+import { acceptsDirection, consentText, directionFor, presetFor, type CloudChoice } from './catalog'
 import { useGeneration } from './store'
 
 export interface Casting {
@@ -50,6 +50,7 @@ export function requests(p: Plan) {
   return p.lines.flatMap((line) =>
     (p.casting ? p.engines.slice(0, 1) : p.engines).map((engine) => {
       const remote = cloud?.provider === engine ? cloud : null
+      const preset = presetFor(remote)
       const tag = acceptsDirection(remote) ? (p.tags.get(line.id) ?? '') : ''
       return {
         ...line,
@@ -61,7 +62,14 @@ export function requests(p: Plan) {
           ? {
               confirmed: true,
               emotionTag: tag,
-              cloud: { voice: remote.voice.trim(), format: remote.format, model: remote.model },
+              cloud: {
+                voice: remote.voice.trim(),
+                format: remote.format,
+                model: remote.model,
+                ...(preset
+                  ? { tuning: { stability: preset.stability, similarity: preset.similarity } }
+                  : {}),
+              },
             }
           : {}),
       }

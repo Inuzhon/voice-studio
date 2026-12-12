@@ -29,6 +29,20 @@ afterEach(() => {
 })
 
 describe('подготовка дублей', () => {
+  it('применяет подачу только к Eleven v4 и убирает тег при выборе режима без подсказки', () => {
+    const cloud = { ...plan.cloud!, model: 'eleven_v4', preset: 'plain' }
+    expect(requests({ ...plan, cloud })[1]).toMatchObject({
+      emotionTag: '',
+      cloud: { tuning: { stability: 50, similarity: 95 } },
+    })
+    expect(requests({ ...plan, cloud: { ...cloud, preset: 'steady' } })[1]).toMatchObject({
+      emotionTag: 'angry',
+      cloud: { tuning: { stability: 75, similarity: 95 } },
+    })
+    expect(requests({ ...plan, cloud: { ...cloud, model: 'eleven_v3' } })[1].cloud).not.toHaveProperty(
+      'tuning',
+    )
+  })
   it('применяет тег к подходящей модели ElevenLabs без изменения черновика', () => {
     const [local, remote] = requests(plan)
     expect(local).not.toHaveProperty('cloud')
