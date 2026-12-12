@@ -75,7 +75,7 @@ test('пропуск вне таблицы открывается из журн�
   await filter.check()
   await page.getByLabel('Игровой сеанс').selectOption({ index: 1 })
   await page.getByLabel('Поиск по журналу').fill(label!)
-  const item = page.locator('.wf-misses button').filter({ hasText: label })
+  const item = page.locator('.miss-open').filter({ has: page.getByTitle(label!, { exact: true }) })
   await expect(item).toHaveCount(1)
   await expect(item).toContainText('× 1')
   await item.click()
