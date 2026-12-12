@@ -1,4 +1,3 @@
-mod audio;
 mod catalog;
 mod cloud;
 mod comparison;
@@ -19,6 +18,7 @@ mod studio;
 mod team;
 mod vox;
 mod web;
+use voice_core::audio;
 use voice_speech::{asr, zonos};
 
 use anyhow::{Context, Result, bail, ensure};

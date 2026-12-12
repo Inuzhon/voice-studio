@@ -49,7 +49,7 @@ pub fn read(path: &Path) -> Result<Vec<i16>> {
     ensure!(!samples.is_empty(), "Пустой WAV");
     Ok(samples)
 }
-pub(crate) fn write(path: &Path, data: &[i16]) -> Result<()> {
+pub fn write(path: &Path, data: &[i16]) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 48000,
@@ -63,10 +63,10 @@ pub(crate) fn write(path: &Path, data: &[i16]) -> Result<()> {
     writer.finalize()?;
     Ok(())
 }
-pub(crate) fn convert(file: &Path, out: &Path, filter: &str) -> Result<Vec<i16>> {
+pub fn convert(file: &Path, out: &Path, filter: &str) -> Result<Vec<i16>> {
     decode(file, out, filter, "wav")
 }
-pub(crate) fn decode(file: &Path, out: &Path, filter: &str, format: &str) -> Result<Vec<i16>> {
+pub fn decode(file: &Path, out: &Path, filter: &str, format: &str) -> Result<Vec<i16>> {
     ensure!(matches!(format, "wav" | "mp3"), "Недопустимый формат звука");
     let mut cmd = Command::new("ffmpeg");
     #[cfg(windows)]
