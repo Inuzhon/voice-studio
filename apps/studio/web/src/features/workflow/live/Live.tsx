@@ -85,7 +85,7 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
             ? 'Запись пропусков ведётся автоматически'
             : state
               ? 'В таблице ' + state.tracked + ' · с подменой ' + state.published
-              : 'Реплики в VIctory'}
+              : 'Реплики в игре'}
         </span>
         <button className="btn" disabled={busy} onClick={refresh}>
           <RefreshCw size={14} /> Обновить
@@ -208,7 +208,7 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
         </section>
       )}
       <details>
-        <summary>Как подключить VIctory</summary>
+        <summary>Как подключить {info?.runtime ?? 'игру'}</summary>
         <p>Запусти Play-Voice.cmd. Для собственного способа запуска укажи путь к каталогу live.</p>
         {info?.root && <code>VICTORY_VOICE_DIR={info.root}\\live</code>}
         <p>Сразу после фразы нажми Ctrl + Alt + V в окне игры, затем выбери отметку в студии.</p>

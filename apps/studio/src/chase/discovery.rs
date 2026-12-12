@@ -296,7 +296,7 @@ mod tests {
                 tools: voice_core::archive::Tools {
                     game: root.clone(),
                     cli: root.clone(),
-                    victory: root.clone(),
+                    inspector: root.clone(),
                 },
             })
         };

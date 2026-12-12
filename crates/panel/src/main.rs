@@ -127,7 +127,7 @@ fn main() -> Result<()> {
     let tools = Tools {
         game,
         cli,
-        victory: PathBuf::new(),
+        inspector: PathBuf::new(),
     };
     let studio = bench.join("voice-studio");
     let root = studio.join("cast100/sources");

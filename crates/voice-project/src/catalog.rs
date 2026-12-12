@@ -22,7 +22,7 @@ pub struct Config {
 impl Config {
     pub fn load() -> Result<Self> {
         let voice_core::paths::Paths {
-            engine,
+            inspector,
             bench,
             game,
             index,
@@ -33,7 +33,6 @@ impl Config {
             "Проверь пути к игре и каталогу замеров"
         );
         let root = bench.join("voice-studio");
-        let victory = engine.join("target/release/victory.exe");
         ensure!(cli.is_file(), "Укажи OPENRAGE_CLI");
         ensure!(
             fs2::available_space(&bench)? > 100_000_000,
@@ -46,7 +45,11 @@ impl Config {
         );
         Ok(Self {
             root,
-            tools: Tools { cli, game, victory },
+            tools: Tools {
+                cli,
+                game,
+                inspector,
+            },
             index,
         })
     }

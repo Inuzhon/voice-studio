@@ -1,5 +1,11 @@
 export const formats = [
   {
+    key: 'vodka',
+    label: 'VODKA',
+    install:
+      'Нужна сборка с victory-mods. Перенеси папку с model.json в mods/models профиля VODKA, включи пакет и перезапусти игру.',
+  },
+  {
     key: 'victory',
     label: 'VIctory',
     install:
@@ -25,8 +31,7 @@ export const formats = [
   {
     key: 'portable',
     label: 'Переносной VVP',
-    install:
-      'Получатель сможет собрать все четыре формата через voice-pack.exe. Нужна чистая игра той же версии.',
+    install: 'Получатель сможет выбрать формат через voice-pack.exe. Нужна чистая игра той же версии.',
   },
 ] as const
 
@@ -48,6 +53,7 @@ export function destination(format: Format, archive: string) {
   switch (format) {
     case 'portable':
       return 'voice.vvp + voice-pack.exe'
+    case 'vodka':
     case 'victory':
       return 'model.json + ' + archive.split('/').pop()
     case 'overlay':

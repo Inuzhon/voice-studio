@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 pub struct Tools {
     pub cli: PathBuf,
     pub game: PathBuf,
-    pub victory: PathBuf,
+    pub inspector: PathBuf,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +156,14 @@ fn only_file(dir: &Path) -> Result<PathBuf> {
 }
 
 impl Tools {
+    pub fn engine_format(&self) -> Format {
+        if self.inspector.ends_with("vodka.exe") {
+            Format::Vodka
+        } else {
+            Format::Victory
+        }
+    }
+
     fn exe(&self) -> PathBuf {
         self.game.join("game_scarlett_master.exe")
     }
@@ -193,14 +201,14 @@ impl Tools {
     fn game_hash(&self) -> Result<String> {
         // Compute directly when this portable installation has no engine binary.
         let digest = hash(&self.exe())?.to_hex().to_string();
-        if self.victory.is_file() {
-            let inspection = run(command(&self.victory).arg("inspect").arg(self.exe()))?;
+        if self.inspector.is_file() {
+            let inspection = run(command(&self.inspector).arg("inspect").arg(self.exe()))?;
             ensure!(
                 inspection.lines().any(|line| {
                     let mut row = line.split_whitespace();
                     row.next() == Some("blake3") && row.next() == Some(&digest)
                 }),
-                "Контрольная сумма игры не совпала с victory inspect"
+                "Контрольная сумма игры не совпала с выводом inspect"
             );
         }
         Ok(digest)
@@ -388,7 +396,7 @@ pub fn build(
         tools,
         items,
         work,
-        full.then_some(Format::Victory),
+        full.then_some(tools.engine_format()),
         progress,
     )
 }

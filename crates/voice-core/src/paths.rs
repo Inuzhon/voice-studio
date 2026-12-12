@@ -6,7 +6,7 @@ use std::{
 };
 
 pub struct Paths {
-    pub engine: PathBuf,
+    pub inspector: PathBuf,
     pub bench: PathBuf,
     pub game: PathBuf,
     pub index: PathBuf,
@@ -54,15 +54,37 @@ impl Paths {
             }
         };
         let local = |key| path(studio, &text, key, get(key));
-        let engine = local("VICTORY_SRC_DIR")
-            .context("Скопируй .env.example в .env рядом со start.sh и укажи пути")?;
-        let shared = fs::read_to_string(engine.join(".env"))
-            .context("Проверь VICTORY_SRC_DIR и файл .env движка")?;
-        let shared_path = |key| path(&engine, &shared, key, get(key));
+        let configured = |key: &str| {
+            get(key).is_some()
+                || text
+                    .trim_start_matches('\u{feff}')
+                    .lines()
+                    .any(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key))
+        };
+        let (engine, binary) = if configured("VODKA_SRC_DIR") {
+            (local("VODKA_SRC_DIR")?, "vodka.exe")
+        } else {
+            (
+                local("VICTORY_SRC_DIR")
+                    .context("Укажи VODKA_SRC_DIR или VICTORY_SRC_DIR в .env")?,
+                "victory.exe",
+            )
+        };
+        let shared_file = if configured("VOICE_PATHS_ENV") {
+            local("VOICE_PATHS_ENV")?
+        } else {
+            engine.join(".env")
+        };
+        let shared = fs::read_to_string(&shared_file)
+            .with_context(|| format!("Проверь настройки игры в {}", shared_file.display()))?;
+        let base = shared_file
+            .parent()
+            .context("Неверный путь к настройкам игры")?;
+        let shared_path = |key| path(base, &shared, key, get(key));
         Ok(Self {
             bench: shared_path("VICTORY_BENCH_CACHE_ROOT")?,
             game: shared_path("VICTORY_GAME_DIR")?,
-            engine,
+            inspector: engine.join("target/release").join(binary),
             index: local("VOICE_INDEX")?,
             cli: local("OPENRAGE_CLI")?,
         })
@@ -90,10 +112,38 @@ mod tests {
             (k == "OPENRAGE_CLI").then(|| PathBuf::from("new.exe"))
         })?;
         assert_eq!(p.cli, root.join("new.exe"));
+        assert_eq!(p.inspector, engine.join("target/release/victory.exe"));
         assert_eq!(p.index, root.join("audio files/voices.tsv"));
         assert_eq!(p.game, engine.join("game"));
         assert_eq!(p.bench, engine.join("bench"));
         assert!(path(root, "VOICE_INDEX=\"\"", "VOICE_INDEX", None).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn vodka_reuses_shared_data_and_respects_isolated_cache() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        fs::create_dir(root.join("shared"))?;
+        fs::write(
+            root.join("shared/game.env"),
+            "VICTORY_GAME_DIR=game\nVICTORY_BENCH_CACHE_ROOT=bench",
+        )?;
+        fs::write(
+            root.join(".env"),
+            "VODKA_SRC_DIR=vodka\nVICTORY_SRC_DIR=legacy\nVOICE_PATHS_ENV=shared/game.env\nVOICE_INDEX=index\nOPENRAGE_CLI=cli",
+        )?;
+        let p = Paths::read(root, |k| {
+            (k == "VICTORY_BENCH_CACHE_ROOT").then(|| root.join("demo"))
+        })?;
+        assert_eq!(p.game, root.join("shared/game"));
+        assert_eq!(p.bench, root.join("demo"));
+        assert_eq!(p.inspector, root.join("vodka/target/release/vodka.exe"));
+        assert!(
+            Paths::read(root, |k| (k == "VOICE_PATHS_ENV")
+                .then(|| root.join("missing")))
+            .is_err()
+        );
         Ok(())
     }
 }

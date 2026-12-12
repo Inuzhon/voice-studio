@@ -413,7 +413,7 @@ fn api(
                 Some(if let Some(f) = v.get("format") {
                     serde_json::from_value(f.clone()).context("Неверный формат пакета")?
                 } else {
-                    voice_core::archive::Format::Victory
+                    st.config.tools.engine_format()
                 })
             } else {
                 None

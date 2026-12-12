@@ -13,6 +13,7 @@ describe('Публикация и сборка', () => {
     expect(() => buildRequest(old, 'portable', false)).toThrow()
     expect(destination('vise', old.archive)).toBe('mods/g/test/archive.rpf')
     expect(destination('victory', old.archive)).toBe('model.json + archive.rpf')
+    expect(destination('vodka', old.archive)).toBe('model.json + archive.rpf')
   })
   it('разрешает подмену только при совпадении принятой версии с выбранным дублем', () => {
     const state: LiveStatus = {

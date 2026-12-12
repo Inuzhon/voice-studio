@@ -34,7 +34,7 @@ fn cli_and_server_do_not_compete_for_the_queue() -> Result<()> {
         tools: Tools {
             cli: config.tools.cli.clone(),
             game: config.tools.game.clone(),
-            victory: config.tools.victory.clone(),
+            inspector: config.tools.inspector.clone(),
         },
     })?;
     assert!(cli.score().is_err());
@@ -140,7 +140,7 @@ impl Fixture {
             tools: Tools {
                 cli: root.join("unused-cli.exe"),
                 game: root.join("absent-game"),
-                victory: root.join("unused-victory.exe"),
+                inspector: root.join("unused-victory.exe"),
             },
         })?;
         let line = studio.catalog.default.clone();

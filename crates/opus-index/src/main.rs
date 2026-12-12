@@ -346,6 +346,39 @@ fn report(records: &[Record]) {
 }
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
+    if std::env::args().nth(1).as_deref() == Some("--vodka") {
+        let mode = match args.skip(1).collect::<Vec<_>>().as_slice() {
+            [] => "--play",
+            [flag] if flag == "--check" => "--config",
+            _ => bail!("Play-Voice.cmd [--check]"),
+        };
+        let paths = voice_core::paths::Paths::load()?;
+        ensure!(
+            paths.inspector.ends_with("vodka.exe") && paths.inspector.is_file(),
+            "Собери VODKA с озвучкой в target/release"
+        );
+        let root = paths
+            .inspector
+            .ancestors()
+            .nth(4)
+            .context("Проверь VODKA_SRC_DIR")?;
+        let script = root.join("scripts/VodkaPlay.cs");
+        ensure!(script.is_file(), "Не найден {}", script.display());
+        let config = Config::load()?;
+        global::build(&config, true)?;
+        let status = Command::new("dotnet")
+            .current_dir(root)
+            .args(["run", "--file"])
+            .arg(&script)
+            .args(["--", mode, "--voice"])
+            .env("VODKA_EXE", &paths.inspector)
+            .env("VICTORY_GAME_DIR", &paths.game)
+            .env("VICTORY_BENCH_CACHE_ROOT", &paths.bench)
+            .status()
+            .context("Не удалось запустить VodkaPlay.cs")?;
+        ensure!(status.success(), "VodkaPlay завершился с кодом {status}");
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--install-chase-index") {
         ensure!(args.len() == 1, "{USAGE}");
         return global::ambient::chase::install(&Config::load()?);

@@ -32,7 +32,7 @@ fn police_pack_is_additive_and_rollback_respects_later_edits() -> Result<()> {
         tools: Tools {
             cli: root.join("unused"),
             game: root.join("unused"),
-            victory: root.join("unused"),
+            inspector: root.join("unused"),
         },
     })?;
     let id = &st.catalog.rows[0].id;

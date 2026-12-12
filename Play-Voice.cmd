@@ -1,10 +1,12 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 if exist "%~dp0.env" for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%~dp0.env") do (
+  if /i "%%A"=="VODKA_SRC_DIR" if not defined VODKA_SRC_DIR set "VODKA_SRC_DIR=%%~B"
   if /i "%%A"=="VICTORY_SRC_DIR" if not defined VICTORY_SRC_DIR set "VICTORY_SRC_DIR=%%~B"
 )
+if defined VODKA_SRC_DIR goto vodka
 if not defined VICTORY_SRC_DIR (
-  echo Set VICTORY_SRC_DIR in .env next to Play-Voice.cmd. See .env.example. 1>&2
+  echo Set VODKA_SRC_DIR or VICTORY_SRC_DIR in .env next to Play-Voice.cmd. 1>&2
   exit /b 2
 )
 pushd "%~dp0" || exit /b 2
@@ -64,3 +66,17 @@ if /i "%~1"=="--check" exit /b 0
 set "VICTORY_STUDIO_BUILD=1"
 call "%ENGINE_DIR%\Play-Optimized.cmd" --set "VICTORY_VOICE_DIR=%VICTORY_VOICE_DIR%" %VOICE_GRAPHICS% %VOICE_FG% %VOICE_LOAD% %*
 exit /b %errorlevel%
+
+:vodka
+pushd "%~dp0" || exit /b 2
+set "OPUS_INDEX=%~dp0target\release\opus-index.exe"
+if exist "%~dp0opus-index.exe" set "OPUS_INDEX=%~dp0opus-index.exe"
+if not exist "%OPUS_INDEX%" (
+  echo Missing opus-index.exe. Run sh start.sh or restore the portable bundle. 1>&2
+  popd
+  exit /b 2
+)
+"%OPUS_INDEX%" --vodka %*
+set "VOICE_RESULT=%errorlevel%"
+popd
+exit /b %VOICE_RESULT%

@@ -9,7 +9,9 @@ import { buildRequest, destination, formats, sources, spaceHint, type Format } f
 export function Build() {
   const { busy, run } = useTask()
   const [selected, setSelected] = useState('0')
-  const [format, setFormat] = useState<Format>('victory')
+  const [format, setFormat] = useState<Format>(() =>
+    useStudio.getState().info?.runtime === 'VIctory' ? 'victory' : 'vodka',
+  )
   const [confirmed, setConfirmed] = useState(false)
   const { data, error, reload } = useQuery(
     useCallback(async () => {
@@ -72,7 +74,7 @@ export function Build() {
       </label>
       {item.previous ? (
         <p className="muted">
-          Используется предыдущая сборка VIctory. Последние правки проекта сюда не войдут.
+          Используется предыдущая сборка. Последние правки проекта сюда не войдут.
         </p>
       ) : (
         <button className="btn" onClick={() => build(false)} disabled={busy}>

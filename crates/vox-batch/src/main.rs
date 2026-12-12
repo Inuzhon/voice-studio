@@ -268,8 +268,9 @@ fn check_resources(device: &str, loading: bool) -> Result<()> {
                     .iter()
                     .position(|&x| x == 0)
                     .unwrap_or(item.szExeFile.len());
-                if String::from_utf16_lossy(&item.szExeFile[..end])
-                    .eq_ignore_ascii_case("victory.exe")
+                let name = String::from_utf16_lossy(&item.szExeFile[..end]);
+                if name.eq_ignore_ascii_case("victory.exe")
+                    || name.eq_ignore_ascii_case("vodka.exe")
                 {
                     running = true;
                     break;
@@ -277,7 +278,7 @@ fn check_resources(device: &str, loading: bool) -> Result<()> {
                 ok = Process32NextW(snap, &mut item);
             }
             CloseHandle(snap);
-            ensure!(first != 0 && !running, "GPU reserved for VIctory");
+            ensure!(first != 0 && !running, "GPU reserved for the game");
         }
     }
     Ok(())

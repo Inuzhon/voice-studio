@@ -17,12 +17,13 @@ import { useStudio } from './store'
 import { useGameStatus } from '@/features/workflow'
 
 export function Brand() {
+  const runtime = useStudio((s) => s.info?.runtime)
   return (
     <div className="brand">
       <span>
         <AudioLines size={22} strokeWidth={2.5} />
       </span>
-      <b>VIctory</b>
+      <b>{runtime ?? 'VODKA'}</b>
       <span>Voice Studio</span>
     </div>
   )

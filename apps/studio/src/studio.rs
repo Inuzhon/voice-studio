@@ -602,6 +602,7 @@ impl Studio {
         drop(p);
         let count = self.catalog.total_rows();
         json!({"total":count,"unique":self.catalog.unique+(count-self.catalog.rows.len()),"banks":self.catalog.banks,"initial":self.catalog.default,
+            "runtime": self.config.tools.engine_format().label(),
             "root":root,"free":fs2::available_space(root).unwrap_or(0),"packages":packages,"takes":takes,"recognition":crate::asr::installed(&root.join("gigaam")),
             "models":voice_engine::status(root)})
     }

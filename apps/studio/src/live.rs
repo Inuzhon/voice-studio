@@ -99,7 +99,7 @@ mod tests {
             tools: Tools {
                 cli: root.join("unused.exe"),
                 game: root.join("no-game"),
-                victory: root.join("absent.exe"),
+                inspector: root.join("absent.exe"),
             },
         })
     }

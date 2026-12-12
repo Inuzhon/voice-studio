@@ -4,7 +4,7 @@ set -eu
 
 usage() {
     cat <<'HELP'
-VIctory · Студия озвучки
+Voice Studio · VODKA и VIctory
 
   sh start.sh [--team | --local] [--no-open] [аргументы студии]
 

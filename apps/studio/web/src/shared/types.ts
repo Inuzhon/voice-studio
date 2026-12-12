@@ -168,6 +168,7 @@ export interface Info {
   banks: string[]
   initial: string
   root: string | null
+  runtime?: 'VODKA' | 'VIctory'
   free: number
   packages: Record<string, number>
   takes: number

@@ -134,7 +134,7 @@ mod tests {
             tools: voice_core::archive::Tools {
                 cli: "".into(),
                 game: "".into(),
-                victory: "".into(),
+                inspector: "".into(),
             },
         })?;
         let line = &st.catalog.default;
