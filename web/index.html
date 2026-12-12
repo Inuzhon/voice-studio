@@ -83,9 +83,15 @@
 <datalist id="cloudVoices"></datalist>
 <div class="cloudRow"><button id="cloudRefresh" hidden>Обновить список</button><button id="cloudPin">Закрепить</button></div>
 <button id="audition" class="wide" hidden>Кастинг · ElevenLabs</button>
+<div id="acting" hidden>
+<button id="detectEmotion" class="wide">Определить эмоцию оригинала</button>
+<div class="note" id="emotionNote" role="status"></div>
+<label>Подача этого дубля<select id="emotionTag"><option value="">Без подсказки</option></select></label>
+</div>
 <div id="cloudNote" class="note"></div>
 </div><div class="cloudRow"><button id="usePin" hidden>Голос профиля</button><button id="dropPin" hidden>Отвязать</button></div></div>
 <button id="leadReview" class="wide" hidden>Люсия и Джейсон · сравнить голоса</button>
+<button id="pilotReview" class="wide" hidden>Пролог · сравнить с оригиналом</button>
 <label id="localEngine">Модель<select id="engine"><option>VoxCPM2</option><option>ZONOS3-Mini</option><option>Qwen3-TTS</option></select></label>
 <div id="warning"></div>
 <label>Подача<textarea id="style" rows="2" placeholder="Тембр, настроение, интонация…"></textarea></label>

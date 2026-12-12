@@ -40,7 +40,7 @@ async function api(op,args={},file){
     if(!localKey&&/приглашени/i.test(msg))window.requestLogin?.(msg);
     throw Error(msg);
   }
-  if(op==='audio'||op==='compareAudio'||op==='elevenPreview')return r.blob();
+  if(op==='audio'||op==='pilotAudio'||op==='compareAudio'||op==='elevenPreview')return r.blob();
   if(op==='preview')return r.arrayBuffer();
   return r.json();
 }
@@ -406,7 +406,9 @@ async function record(engine,file){
   const params={id,engine,take:take?.id,reference:engine==='Обработка'?(take.reference||''):(file?'':$('reference').value),draft:engine==='Обработка'?take.draft:draft(),settings:{trim:$('trim').checked,fit:$('fit').checked,normalize:$('normalize').checked,offset:Number($('offset').value),gain:Number($('gain').value)}};
   if(Cloud.active(engine)){
     const cloud=Cloud.settings();
-    if(!Cloud.approve(engine,cloud,[params.draft.text]))return;
+    const tag=Cloud.emotionTag();
+    if(!Cloud.approve(engine,cloud,[tag?'['+tag+'] '+params.draft.text:params.draft.text]))return;
+    params.emotionTag=tag;
     Object.assign(params,{cloud,confirmed:true});
   }
   if(file?.size>64*1024*1024)throw Error('Максимальный размер файла 64 МиБ');
@@ -599,6 +601,7 @@ $('batch').onclick=async()=>{
   await save();await refreshInfo();
   const provider=Cloud.current();
   const remote=provider?Cloud.settings():null;
+  const canAct=provider==='ElevenLabs'&&['eleven_v3','eleven_v4','eleven_v4_turbo'].includes(remote?.model);
   const sources={...info.models};
   if(provider)sources[provider]='OK';
   const options=Object.keys(sources).map(m=>'<label class="check"><input type="checkbox" class="batchModel" value="'+esc(m)+'" '+(sources[m].startsWith('OK')?(m===(provider||$('engine').value)?'checked':''):'disabled')+'>'+esc(m)+'</label>').join('');
@@ -606,6 +609,7 @@ $('batch').onclick=async()=>{
   modal('batch','Серия и подбор дублей','<p>Выбери модели. За один круг каждая запишет по одному дублю для каждой выбранной строки.</p>'+
     '<p class="note">Qwen3-TTS использует выбранный образец или оригинал каждой реплики. Текстовое описание подачи не применяется.</p>'+
     '<div class="pair">'+options+'</div>'+
+    (canAct?'<label class="check"><input type="checkbox" id="batchEmotion" checked>Определить подачу каждой реплики на этом компьютере</label><p class="note">Один голос для всей серии. Выбери реплики одного персонажа. Анализ выполняется до подтверждения оплаты.</p>':'')+
     (provider?'<p class="note">'+esc(provider+' · '+remote.model+' · '+remote.voice)+'<br>Один платный запрос на строку. Внешний синтез отключает повторный подбор. Профиль проверяется локально.</p>':'')+
     '<label class="check castCheck"><input type="checkbox" id="cast">Подобрать лучший дубль и повторять слабые пробы</label>'+
     '<div id="castPanel" hidden><div class="pair">'+
@@ -620,8 +624,11 @@ $('batch').onclick=async()=>{
   const all=selector=>Array.from(document.querySelectorAll(selector));
   const checked=()=>all('.batchLine:checked').map(el=>candidates[+el.value]);
   const engines=()=>all('.batchModel:checked').map(el=>el.value);
+  let preparing=false;
   const count=()=>{
+    if(preparing)return;
     const external=engines().includes(provider);
+    if(canAct)$('batchEmotion').disabled=!external;
     $('cast').disabled=external;
     if(external)$('cast').checked=false;
     const casting=$('cast').checked,m=engines().length,k=checked().length;
@@ -635,16 +642,40 @@ $('batch').onclick=async()=>{
   $('clearAll').onclick=()=>{all('.batchLine').forEach(el=>el.checked=false);count()};
   all('.batchModel,.batchLine,#cast,#rounds,#goal,#floor').forEach(el=>el.oninput=count);count();
   $('enqueue').onclick=async()=>{
-    const batch=checked(),models=engines();
-    if(models.includes(provider)&&!Cloud.approve(provider,remote,batch.map(x=>x.draft?.text??clean(x.row.ru))))return;
-    $('enqueue').disabled=true;
+    const batch=checked(),models=engines(),button=$('enqueue'),tags=new Map();
+    preparing=button.disabled=true;
+    if(models.includes(provider)){
+      let approved=false;
+      const inputs=all('#modalBody input:enabled,#modalBody button:enabled');
+      inputs.forEach(el=>el.disabled=true);
+      try{
+        if(canAct&&$('batchEmotion').checked){
+          for(const [i,x] of batch.entries()){
+            button.textContent='Анализ подачи · '+(i+1)+' / '+batch.length;
+            const {tag}=await api('emotion',{id:x.row.id});
+            if(!button.isConnected||!$('modal').open)return;
+            tags.set(x.row.id,tag);
+          }
+        }
+        approved=Cloud.approve(provider,remote,batch.map(x=>{
+          const tag=tags.get(x.row.id);
+          return (tag?'['+tag+'] ':'')+(x.draft?.text??clean(x.row.ru));
+        }));
+        if(!approved)return;
+      }finally{
+        if(!approved&&button.isConnected&&$('modal').open){
+          inputs.forEach(el=>el.disabled=false);
+          preparing=false;count()
+        }
+      }
+    }
     const settings={trim:$('trim').checked,fit:$('fit').checked,normalize:$('normalize').checked,offset:Number($('offset').value),gain:Number($('gain').value)};
     const casting=$('cast').checked?{engines:models,rounds:+$('rounds').value,target:+$('goal').value,voice_min:+$('floor').value}:null;
     let n=0;
     try{
       for(const x of batch)for(const engine of (casting?[models[0]]:models)){
         const d=x.draft||{text:clean(x.row.ru)};
-        await api('record',{id:x.row.id,engine,draft:d,settings,reference,casting,...(engine===provider?{cloud:remote,confirmed:true}:{})});
+        await api('record',{id:x.row.id,engine,draft:d,settings,reference,casting,...(engine===provider?{cloud:remote,confirmed:true,emotionTag:tags.get(x.row.id)||''}:{})});
         n++;
       }
     }finally{

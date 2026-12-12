@@ -17,7 +17,54 @@ const Cloud=(()=>{
     [ya]:[model('v1',['jane','filipp','ermil','zahar','omazh'])]
   };
   const names=new Map([['JBFqnCBsd6RMkjVDRZzb','George']]);
-  let mounted=false;
+  let mounted=false,emotionLine='';
+  const moods={angry:'Злость',sad:'Грусть',happy:'Радость',surprised:'Удивление',fearful:'Страх',disgusted:'Отвращение',neutral:'Спокойствие',other:'Смешанная эмоция',unknown:'Не определено'};
+  const acting={angry:'Зло',shouts:'Крик',nervous:'Нервно',anxious:'Тревожно',panicked:'В панике',urgent:'Торопливо',frustrated:'Раздражённо',sarcastic:'С сарказмом',scared:'Испуганно',surprised:'Удивлённо',whispers:'Шёпотом','out of breath':'Запыхавшись',stern:'Строго',calm:'Спокойно',sad:'Грустно',happy:'Радостно',disgusted:'С отвращением'};
+  Object.assign(acting,{annoyed:'С досадой',curious:'С интересом',friendly:'Дружелюбно',serious:'Серьёзно',tired:'Устало',hesitant:'Нерешительно'});
+  const emotionTag=()=>!$('acting').hidden&&row?.id===emotionLine?$('emotionTag').value:'';
+  async function reviewPilot(){
+    const list=await api('pilot'),roles={lucia:'Люсия',jason:'Джейсон'};
+    const title='Пролог · в игре '+list.filter(t=>t.active).length+' из '+list.length;
+    modal('pilot',title,'<p class="note">Оценки оригинала и дубля даёт emotion2vec+. Сравни интонацию на слух.</p>'+
+      '<div class="pilotTools"><select aria-label="Персонаж" id="pilotRole"><option value="">Все голоса</option><option value="lucia">Люсия</option><option value="jason">Джейсон</option><option value="other">Второй план</option></select>'+
+      '<input type="search" id="pilotFind" placeholder="Текст или метка"><audio controls id="pilotPlayer"></audio><small id="pilotNow"></small></div><div id="pilotRows"></div>');
+    const player=$('pilotPlayer'),rows=$('pilotRows');
+    let url,request=0;
+    function stop(){request++;player.pause();if(url)URL.revokeObjectURL(url);url=null}
+    $('modal').addEventListener('close',stop,{once:true});
+    function draw(){
+      const filter=$('pilotRole').value,q=$('pilotFind').value.trim().toLowerCase();
+      const matches=list.filter(t=>(!filter||filter===(roles[t.role]?t.role:'other'))&&(t.text+' '+t.label).toLowerCase().includes(q));
+      rows.innerHTML=matches.map(t=>'<section class="pilotRow"><small>'+esc(roles[t.role]||t.role)+' · '+esc(t.label)+(t.active?'':' · отключено')+(t.adapted?' · адаптация':'')+'</small>'+
+        '<p>'+esc(t.text)+'</p><p class="note">'+esc(moods[t.mood[0]])+' → '+esc(moods[t.output[0]])+' · '+esc(acting[t.tag]||'Без подсказки')+'</p>'+
+        '<button data-original="'+esc(t.id)+'">Оригинал</button> <button class="primary" data-dub="'+esc(t.id)+'">Дубль</button> <button data-line="'+esc(t.id)+'">Открыть</button></section>').join('')||'<p>Совпадений нет</p>';
+    }
+    rows.onclick=async e=>{
+      const d=e.target.closest('button')?.dataset,id=d?.original||d?.dub;
+      if(!id)return;
+      stop();
+      const n=request,blob=await api(d.dub?'pilotAudio':'audio',{id,take:''});
+      if(n!==request||modalMode!=='pilot')return;
+      $('pilotNow').textContent=(d.dub?'Дубль · ':'Оригинал · ')+list.find(t=>t.id===id).text;
+      player.src=url=URL.createObjectURL(blob);
+      await player.play();
+    };
+    $('pilotRole').onchange=$('pilotFind').oninput=draw;
+    draw();
+  }
+  async function detectEmotion(){
+    const id=emotionLine,button=$('detectEmotion');
+    if(!id)return;
+    button.disabled=true;
+    $('emotionNote').textContent='Анализируем звук на этом компьютере…';
+    try{
+      const m=await api('emotion',{id});
+      if(emotionLine!==id)return;
+      $('emotionTag').value=m.tag;
+      $('emotionNote').textContent='emotion2vec+ · '+moods[m.label]+' · '+Math.round(m.score*100)+'% уверенности.'+(m.short?' Короче секунды, проверь на слух.':'')+' Подсказка учитывает сцену. Можно изменить перед записью.';
+    }catch(e){if(emotionLine===id)$('emotionNote').textContent=e.message}
+    finally{button.disabled=false}
+  }
   const current=()=>$('provider').value;
   const active=engine=>Boolean(current())&&current()===engine;
   const selected=()=>catalog[current()]?.find(x=>x.id===$('cloudModel').value);
@@ -66,6 +113,8 @@ const Cloud=(()=>{
   }
   function update(data,line){
     $('leadReview').hidden=!data.leads;
+    $('pilotReview').hidden=!data.pilot;
+    $('pilotReview').onclick=reviewPilot;
     $('leadReview').onclick=()=>window.open('/leads','_blank','noopener');
     if(!data.providers)return false;
     if(!mounted){
@@ -77,6 +126,8 @@ const Cloud=(()=>{
       $('cloudVoice').oninput=()=>{remember(current()+'/'+selected().id,$('cloudVoice').value.trim());modelStatus()};
       $('manageKeys').onclick=keys;
       $('audition').onclick=()=>openActors();
+      $('detectEmotion').onclick=detectEmotion;
+      for(const [tag,name] of Object.entries(acting))$('emotionTag').add(new Option(name,tag));
       $('reference').addEventListener('change',pinStatus);
       $('cloudPin').onclick=()=>{
         const key=pinKey();if(!key)return;
@@ -94,6 +145,12 @@ const Cloud=(()=>{
     }
     const p=current();
     $('cloudFields').hidden=!p;
+    if(emotionLine!==line?.id){
+      emotionLine=line?.id;
+      $('emotionTag').value='';
+      $('emotionNote').textContent='';
+    }
+    $('acting').hidden=p!==eleven||!['eleven_v4','eleven_v4_turbo','eleven_v3'].includes(selected()?.id)||line?.status!=='single';
     $('localEngine').hidden=!!p;
     pinStatus();
     if(!p)return false;
@@ -154,5 +211,5 @@ const Cloud=(()=>{
     remember(eleven+'/'+modelId,id);
     render(modelId,id);
   }
-  return {current,active,settings,approve,update,useActor};
+  return {current,active,settings,approve,update,useActor,emotionTag};
 })();

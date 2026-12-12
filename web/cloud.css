@@ -10,6 +10,8 @@
 #cloudFields select{overflow:hidden;text-overflow:ellipsis}
 #cloudPin:not(:disabled),#usePin{color:var(--gold)}
 #audition,#leadReview{margin:10px 0 0;color:var(--gold)}
+#acting{margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--edge)}
+#emotionNote{margin:8px 0;line-height:1.45}
 dialog:has(#auditionPanel){width:min(720px,94vw)}
 #auditionPanel .audNav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
 .audNav button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
@@ -24,3 +26,4 @@ dialog:has(#auditionPanel){width:min(720px,94vw)}
 #audResult{overflow-wrap:anywhere;font-size:13px;line-height:1.55}
 #auditionPanel input[type=checkbox]{width:auto}
 #auditionPanel .audHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.pilotTools{display:grid;grid-template-columns:1fr 2fr;gap:8px;position:sticky;top:0;background:#191e26;z-index:2;padding:10px;border-radius:10px}.pilotTools audio,.pilotTools small{width:100%;grid-column:1/-1}.pilotTools audio{height:36px}.pilotTools input,.pilotTools select{min-width:0}.pilotRow{padding:14px 0;border-bottom:1px solid #ffffff24}.pilotRow p{margin:6px 0}.pilotRow small{overflow-wrap:anywhere}
