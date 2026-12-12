@@ -30,10 +30,22 @@ if not exist "%VICTORY_VOICE_DIR%\current.json" (
   echo No live catalogue yet. Track a line in Voice Studio first. 1>&2
   exit /b 2
 )
+rem Saved F1 and .env choices beat --set-default. The runtime switches override them.
+rem The title's own Series S FidelityFX accepts 720p input at the quality scale.
+set "VOICE_GRAPHICS=--set VICTORY_DLSS=0 --set VICTORY_DLSS_MODE=quality --set VICTORY_FSR_PATH=1 --set VICTORY_PC_FSR=0"
+set "VOICE_FG=--set VICTORY_FRAMEGEN=0 --set VICTORY_FRAMEGEN_X=0 --set VICTORY_FSR_FRAMEGEN=0 --set VICTORY_FORCE_MFG_RTX40=0 --set VICTORY_MFG_UNLOCKER=0"
+set "VOICE_LOAD=--set VICTORY_LIST_LAZY=1 --set VICTORY_FRAME_INTERVAL_US=33333 --set VICTORY_COMMIT_GROWTH=0"
 if /i "%~1"=="--check" (
   echo Voice Studio: "%VICTORY_VOICE_DIR%"
-  exit /b 0
+  echo %VOICE_GRAPHICS% %VOICE_FG% %VOICE_LOAD%
 )
+rem The launcher estimates up to 48 GiB for play. The system commit headroom decides.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $m=Get-CimInstance Win32_PerfRawData_PerfOS_Memory; $room=$m.CommitLimit-$m.CommittedBytes; 'Free commit: {0:N1} GiB (need 48 GiB)' -f ($room/1GB); if ($room -lt 48GB) { exit 3 }"
+if errorlevel 1 (
+  echo Voice Studio: insufficient or unknown Windows commit headroom. 1>&2
+  exit /b 3
+)
+if /i "%~1"=="--check" exit /b 0
 set "VICTORY_STUDIO_BUILD=1"
-call "%ENGINE_DIR%\Play-Optimized.cmd" --set "VICTORY_VOICE_DIR=%VICTORY_VOICE_DIR%" --set-default VICTORY_LIST_LAZY=1 %*
+call "%ENGINE_DIR%\Play-Optimized.cmd" --set "VICTORY_VOICE_DIR=%VICTORY_VOICE_DIR%" %VOICE_GRAPHICS% %VOICE_FG% %VOICE_LOAD% %*
 exit /b %errorlevel%
