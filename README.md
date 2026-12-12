@@ -1,10 +1,101 @@
 # VIctory Voice Studio
 
-[Карта исходников](docs/workspace.md) · [Моды и форматы для форков](mods/README.md)
+Русская озвучка для VIctory. Выберите реплику по сюжету или из журнала игры, сравните дубли с оригиналом и соберите свой пакет озвучки.
+
+**[Запуск из ZIP](docs/portable.md)** · [Первый дубль](#первый-дубль) · [Подключение к игре](docs/live.md) · [Карта исходников](docs/workspace.md) · [Моды и форматы](mods/README.md)
+
+[![Редактор реплики с фильтром по миссии, дорожками оригинала и дубля, четырьмя записями и настройками синтеза](docs/screenshots/gallery-studio.png)](docs/screenshots/gallery-studio.png)
+
+**Одна реплика, четыре дубля.** Клавиши **A** и **B** переключают оригинал и выбранную запись. На дорожках видно, где расходятся паузы. Щелчок по слову в расшифровке GigaAM переносит к нужному месту.
+
+## Как заменить одно слово
+
+В реплике «Хорошо. Да, я поняла» можно оставить начало и взять последнее слово из другой записи. На верхней дорожке выделено «поняла» в дубле, на нижней — во вставке. Перед сохранением можно прослушать переход. [Подробнее о монтаже](#как-перезаписать-одно-слово)
+
+[![Монтаж слова «поняла» из двух записей с выделенными границами замены](docs/screenshots/gallery-montage.png)](docs/screenshots/gallery-montage.png)
+
+## Как выбрать голос персонажа
+
+Нажмите на любой снимок, чтобы рассмотреть его в полном размере.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-profiles.png"><img src="docs/screenshots/gallery-profiles.png" alt="Профиль персонажа с образцами и оценкой сходства" width="100%"></a>
+      <p><strong>Профиль голоса.</strong> Несколько оригинальных фраз задают ориентир для всей роли. Можно закрепить один образец или доверить выбор студии.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-leads.png"><img src="docs/screenshots/gallery-leads.png" alt="Сравнение моделей на контрольных репликах Люсии" width="100%"></a>
+      <p><strong>Люсия и Джейсон.</strong> Видно, какая модель ближе к голосу персонажа и насколько стабильно она звучит от фразы к фразе.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-comparison.png"><img src="docs/screenshots/gallery-comparison.png" alt="Шесть вариантов озвучки одной реплики из сравнительной серии" width="100%"></a>
+      <p><strong>Сравнение на 100 репликах.</strong> Сначала сравните шесть вариантов одной фразы. Затем послушайте подряд все реплики персонажа в исполнении выбранной модели.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-matches.png"><img src="docs/screenshots/gallery-matches.png" alt="Дубли VoxCPM2 по сходству с оригиналом и результатам проверки слов" width="100%"></a>
+      <p><strong>Отбор дублей.</strong> Фильтры по модели, персонажу и тексту помогают найти удачные записи и проверить, где разошлись слова. Выборку можно выгрузить в CSV.</p>
+    </td>
+  </tr>
+</table>
+
+## От пролога до целой главы
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-scenes.png"><img src="docs/screenshots/gallery-scenes.png" alt="Фразы Люсии в кат-сценах с временем начала и конца" width="100%"></a>
+      <p><strong>Кат-сцены.</strong> Поиск по голосу, словам и подаче находит нужную фразу внутри длинной сцены. Каждый фрагмент можно послушать отдельно.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-pilot.png"><img src="docs/screenshots/gallery-pilot.png" alt="Сравнение эмоций и тембра Люсии в прологе" width="100%"></a>
+      <p><strong>Эмоции в прологе.</strong> Оценки emotion2vec подсказывают, где стоит сверить крик, шёпот или раздражение с оригиналом на слух.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-models.png"><img src="docs/screenshots/gallery-models.png" alt="Установленные локальные модели синтеза и проверки речи" width="100%"></a>
+      <p><strong>Локальные модели.</strong> В одном окне собраны синтез речи, распознавание слов, оценка тембра и эмоций. Здесь же можно проверить файлы моделей.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-series.png"><img src="docs/screenshots/gallery-series.png" alt="Настройка серии по главе с ограничением числа попыток и порогом сходства" width="100%"></a>
+      <p><strong>Запись серией.</strong> Задайте главу, роль и порог сходства. Если дубль не наберёт нужный балл, студия повторит попытку в пределах заданного лимита.</p>
+    </td>
+  </tr>
+</table>
+
+## Проверка в игре и выпуск
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-live.png"><img src="docs/screenshots/gallery-live.png" alt="Подключённая игра, покрытие индекса и отметка игрока" width="100%"></a>
+      <p><strong>Игра на связи.</strong> Студия показывает, сколько реплик распознаёт движок. Нажатие <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> в игре отмечает фразу для переслушивания.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-gaps.png"><img src="docs/screenshots/gallery-gaps.png" alt="Журнал услышанных в игре реплик с фильтром «Только без подмены»" width="100%"></a>
+      <p><strong>Журнал пропусков.</strong> Распознанные фразы без подмены собираются сами, даже при закрытой студии. Из журнала можно сразу открыть реплику в редакторе.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-team.png"><img src="docs/screenshots/gallery-team.png" alt="Выбор роли участника и вкладки командной работы" width="100%"></a>
+      <p><strong>Работа командой.</strong> Рецензент предлагает текст, редактор правит реплику. В журнале остаются авторы предложений и решения по ним.</p>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gallery-pack.png"><img src="docs/screenshots/gallery-pack.png" alt="Сборка переносного пакета VVP из предыдущей версии озвучки" width="100%"></a>
+      <p><strong>Переносной пакет.</strong> В VVP входят изменения архива. Получатель выбирает формат установки для своей сборки игры.</p>
+    </td>
+  </tr>
+</table>
+
+## Запуск и настройка
 
 **[Запуск из ZIP для Windows x64](docs/portable.md)** · Достаточно распаковать архив, запустить `voice-studio.exe` и заполнить локальный `.env`. В «Записи дубля» раздел «Локальные модели» показывает, что скачать. [Сборка и выпуск версии](docs/releases.md).
 
-Студия сравнивает русские дубли с оригинальной репликой, лучший из них попадает в отдельный пакет для VIctory. [Запуск студии](Voice%20Studio.cmd)
+Для запуска из исходников в Windows подойдёт [Voice Studio.cmd](Voice%20Studio.cmd).
 
 **[Внешние голоса](docs/providers.md)** · В «Записи дубля» переключение идёт между локальными моделями, ElevenLabs, OpenRouter, Fish Audio и Yandex SpeechKit. Голос закрепляется за профилем и используется во всей сцене. Перед отправкой студия показывает число запросов и символов.
 
