@@ -28,3 +28,4 @@ target/
 *.jsonl
 *.local
 /.private/
+/dist/
