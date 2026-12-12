@@ -47,6 +47,52 @@ fn fragment() -> Value {
         "style":"спокойно","reference":"base","start":7000,"end":10000})
 }
 
+#[test]
+fn owner_can_trash_and_restore_unused_take() -> Result<()> {
+    let f = Fixture::new()?;
+    let st = &f.studio;
+    let access = crate::team::Access::new(&st.config.root, false, 7642)?;
+    let owner = crate::team::Author {
+        id: "owner".into(),
+        role: "owner".into(),
+        name: "Режиссёр".into(),
+    };
+    let editor = crate::team::Author {
+        id: "other".into(),
+        role: "editor".into(),
+        name: "Монтажёр".into(),
+    };
+    let call = |actor: &crate::team::Author, op: &str, take: &str| {
+        let value = json!({"op":op,"id":f.line,"take":take,"filter":"trash"});
+        crate::api(st, &value, None, &access, actor)
+    };
+    assert!(call(&editor, "trashTake", OTHER).is_err());
+    assert!(call(&owner, "trashTake", BASE).is_err());
+    call(&owner, "trashTake", OTHER)?;
+    assert!(call(&owner, "trashTake", OTHER).is_err());
+    let data = call(&owner, "line", "")?;
+    assert_eq!(data["entry"]["selected"], BASE);
+    assert_eq!(data["entry"]["takes"].as_array().unwrap().len(), 1);
+    assert_eq!(data["trash"][0]["id"], OTHER);
+    assert_eq!(call(&owner, "list", "")?["count"], 1);
+    assert_eq!(call(&editor, "line", "")?["trash"], json!([]));
+    assert!(call(&editor, "restoreTake", OTHER).is_err());
+    assert_eq!(
+        catalog::load_project(&st.config.root)?[&f.line].trash[0].id,
+        OTHER
+    );
+    f.check_sources()?;
+    call(&owner, "restoreTake", OTHER)?;
+    assert_eq!(call(&owner, "list", "")?["count"], 0);
+    let project = catalog::load_project(&st.config.root)?;
+    let entry = &project[&f.line];
+    assert_eq!(entry.takes.len(), 2);
+    assert_eq!(entry.selected.as_deref(), Some(BASE));
+    assert!(entry.trash.is_empty());
+    assert_eq!(entry.history.last().unwrap().kind, "restoreTake");
+    f.check_sources()?;
+    Ok(())
+}
 struct Fixture {
     studio: Arc<Studio>,
     line: String,

@@ -251,6 +251,8 @@ pub struct Take {
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Entry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trash: Vec<Take>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<crate::team::Event>,
     pub draft: Draft,
     pub takes: Vec<Take>,

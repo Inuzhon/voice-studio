@@ -171,6 +171,7 @@ async function select(id){
     if(edit===snapshot&&!dirty)break;
   }while(true);
   stop();clearTrack('A');clearTrack('B');cursor=0;focus='A';row=data.row;entry=data.entry;entry.ranks=data.ranks;
+  entry.trash=data.trash;
   entry.revision=data.revision;
   window.showLastChange?.(entry.history?.at(-1));
   $('reloadLine').hidden=true;
@@ -314,6 +315,11 @@ function chooseTake(id){
   $('hintB').textContent=take?'Загрузка…':'Добавь запись или создай дубль';
   $('takeDb').textContent='';
   $('number').textContent=entry.takes.length;
+  $('takeActions').hidden=info.team.me.role!=='owner'||(!take&&!entry.trash?.length);
+  $('deleteTake').disabled=!take||entry.selected===take.id;
+  $('deleteTake').title=take&&entry.selected===take.id?'Сначала убери дубль из пакета':'Переместить выбранный дубль в корзину';
+  $('openTrash').disabled=!entry.trash?.length;
+  $('openTrash').textContent='Корзина · '+(entry.trash?.length||0);
   $('takes').innerHTML=entry.takes.map((t,i)=>'<button data-take="'+t.id+'" class="take '+(t===take?'sel':'')+'"><span class="mono">'+String(i+1).padStart(2,'0')+'</span><span class="ellipsis">'+esc(t.source)+'<small>'+time(t.created)+' · '+t.metrics.rms.toFixed(1)+' дБ RMS</small></span><div class="spacer"></div>'+(t.id===entry.selected?'<span class="good">'+svg('check')+'</span>':'')+'</button>').reverse().join('')||'<div class="empty">Здесь появятся варианты записи</div>';
   const scored=entry.takes.filter(t=>t.similarity).sort((a,b)=>b.similarity.cosine-a.similarity.cosine);
   for(const t of scored){
@@ -357,6 +363,30 @@ function chooseTake(id){
   if(take)loadAudio('B',take.id);else{focus='A';paint()}
 }
 $('takes').onclick=e=>{const el=e.target.closest('[data-take]');if(el)chooseTake(el.dataset.take)};
+async function moveTake(id,target,restore){
+  await save();
+  if(row.id!==id||dirty||entry.conflict)throw Error('Сначала сохрани правки в этой реплике');
+  await api(restore?'restoreTake':'trashTake',{id,take:target});
+  if(restore&&modalMode==='trash')$('modal').close();
+  if(row.id===id){
+    await select(id);
+    if(restore&&row.id===id&&entry.takes.some(t=>t.id===target))chooseTake(target);
+  }
+  await Promise.all([search(false),refreshInfo()]);
+  notice(restore?'Дубль восстановлен':'Дубль перемещён в корзину этой реплики');
+}
+$('deleteTake').onclick=async()=>{
+  if(!take||take.id===entry.selected)return;
+  const id=row.id,target=take.id;
+  if(!confirm('Переместить дубль '+(entry.takes.indexOf(take)+1)+' в корзину?\n'+take.source+'\n'+take.draft.text.slice(0,170)+'\n\nЕго можно восстановить. Файлы и опубликованные копии сохранятся.'))return;
+  await moveTake(id,target,false);
+};
+$('openTrash').onclick=()=>{
+  const id=row.id;
+  modal('trash','Корзина этой реплики','<p class="note">Здесь хранятся удалённые дубли. Восстановленный вариант вернётся в список без автоматического выбора в пакет.</p>'+
+    [...entry.trash].reverse().map(t=>'<div class="trashed"><b>'+esc(t.source)+'</b> · '+time(t.created)+'<p>'+esc(t.text)+'</p><button data-restore="'+esc(t.id)+'">Восстановить</button></div>').join(''));
+  for(const button of $('modalBody').querySelectorAll('[data-restore]'))button.onclick=()=>moveTake(id,button.dataset.restore,true);
+};
 $('accept').onclick=async()=>{
   if(!take)return;
   const id=row.id,chosen=entry.selected===take.id?'':take.id;
@@ -440,7 +470,7 @@ async function poll(){
         const id=row.id;
         const data=await api('line',{id});
         if(row.id===id){
-          entry.takes=data.entry.takes;entry.ranks=data.ranks;entry.history=data.entry.history;
+          entry.takes=data.entry.takes;entry.ranks=data.ranks;entry.history=data.entry.history;entry.trash=data.trash;entry.selected=data.entry.selected;
           const target=finished.find(j=>j.line===id&&(j.winner||j.key===entry.takes.at(-1)?.id));
           chooseTake(target?.winner||target?.key||take?.id);
           await window.montageFinished?.(finished);
@@ -520,6 +550,7 @@ async function boot(){
   await refreshInfo();
   await refreshVoices();
   for(const b of info.banks)$('bank').add(new Option(b.replace('audio/sfx/story000.',''),b));
+  if(info.team.me.role==='owner')$('filter').add(new Option('Есть удалённые','trash'));
   let saved;
   try{saved=JSON.parse(localStorage.getItem('voiceStory'))}catch{}
   $('storyOrder').value=saved?.order||'story';$('chapter').value=saved?.chapter||'';

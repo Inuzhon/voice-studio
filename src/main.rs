@@ -163,6 +163,7 @@ fn api(
                     "all" => true,
                     "star" => e.is_some_and(|x| x.draft.star),
                     "takes" => e.is_some_and(|x| !x.takes.is_empty()),
+                    "trash" => author.owner() && e.is_some_and(|x| !x.trash.is_empty()),
                     "ready" => e.is_some_and(|x| x.selected.is_some()),
                     "todo" => r.status == "single" && e.is_none_or(|x| x.selected.is_none()),
                     _ => r.status == filter,
@@ -210,7 +211,7 @@ fn api(
         }
         "line" => {
             let r = st.catalog.get(id)?;
-            let entry = st
+            let mut entry = st
                 .project
                 .lock()
                 .unwrap()
@@ -220,8 +221,65 @@ fn api(
                     draft: Draft::new(r),
                     ..Default::default()
                 });
+            let trash=std::mem::take(&mut entry.trash).into_iter().filter(|_|author.owner())
+                .map(|t|json!({"id":t.id,"source":t.source,"created":t.created,"text":t.draft.text})).collect::<Vec<_>>();
             let ranks: Vec<_> = entry.takes.iter().map(delivery::rank).collect();
-            Ok(json!({"row":r,"entry":entry,"ranks":ranks,"revision":team::revision(&entry.draft)}))
+            Ok(
+                json!({"row":r,"entry":entry,"trash":trash,"ranks":ranks,"revision":team::revision(&entry.draft)}),
+            )
+        }
+        "trashTake" | "restoreTake" => {
+            ensure!(author.owner(), "Только владелец управляет корзиной");
+            let target = arg(v, "take")?;
+            let restore = v["op"] == "restoreTake";
+            ensure!(
+                !st.jobs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|j| j.line == id && matches!(j.state.as_str(), "waiting" | "running")),
+                "Дождись завершения заданий по этой реплике"
+            );
+            st.update(id, |e| {
+                ensure!(
+                    e.selected.as_deref() != Some(target),
+                    "Сначала убери дубль из пакета"
+                );
+                let (from, to) = if restore {
+                    (&mut e.trash, &mut e.takes)
+                } else {
+                    (&mut e.takes, &mut e.trash)
+                };
+                let index = from
+                    .iter()
+                    .position(|t| t.id == target)
+                    .context("Дубль уже перемещён или не найден")?;
+                ensure!(
+                    !to.iter().any(|t| t.id == target),
+                    "Дубль уже есть в списке"
+                );
+                if restore {
+                    ensure!(
+                        st.take_path(id, target, false)?.is_file(),
+                        "Не найден WAV дубля"
+                    )
+                }
+                let moved = from.remove(index);
+                let note = moved.source.clone();
+                to.push(moved);
+                if restore {
+                    to.sort_by_key(|t| t.created)
+                }
+                team::annotate(
+                    e,
+                    author,
+                    if restore { "restoreTake" } else { "trashTake" },
+                    &note,
+                    target,
+                );
+                Ok(())
+            })?;
+            Ok(json!(true))
         }
         "choose" => {
             let take = arg(v, "take")?;

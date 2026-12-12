@@ -4,6 +4,8 @@
   const date=t=>new Date(t*1000).toLocaleString('ru-RU',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
   const labels={edit:'Правка',comment:'Комментарий',suggest:'Предложение',conflict:'Параллельная правка',accept:'Принято',reject:'Отклонено',choose:'Выбор в пакет',record:'Запись дубля',montage:'Монтаж',fragment:'Генерация фрагмента',importPart:'Импорт вставки',recognize:'Проверка слов',voice:'Новый образец'};
   labels.compareImport='Из сравнения';
+  labels.trashTake='Дубль в корзине';
+  labels.restoreTake='Дубль восстановлен';
   const roles={owner:'Владелец',editor:'Редактор',reviewer:'Рецензент'};
   let last='',seen='',pending=false;
   window.requestLogin=(reason='')=>{
