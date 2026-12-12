@@ -33,9 +33,8 @@ impl Author {
         }
         match arg(v, "op")? {
             "info" | "jobs" | "line" | "list" | "audio" | "parts" | "matches" | "voices"
-            | "review" | "feed" | "changes" | "compareList" | "compareAudio" | "liveStatus" => {
-                Ok(())
-            }
+            | "review" | "feed" | "changes" | "compareList" | "compareAudio" | "liveStatus"
+            | "sceneList" | "sceneAudio" => Ok(()),
             "profiles"
                 if matches!(
                     v["action"].as_str().unwrap_or("list"),

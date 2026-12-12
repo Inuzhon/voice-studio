@@ -1,6 +1,8 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
+pub(crate) mod library;
 pub(crate) mod opening;
 pub(crate) mod pilot;
+pub(crate) mod relay;
 use crate::{arg, catalog::Entry, studio::Studio, team::Author};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -580,6 +582,13 @@ pub fn api(st: &Studio, author: &Author, v: &Value) -> Result<Value> {
     if v["op"] == "liveStatus" && v["missing"] == true {
         value["missing"] = missing(st, &dir)?;
     }
+    value["session"] = json!(*st.session.lock().unwrap());
+    if let Some(id) = value["session"]["last_miss"].as_str()
+        && let Ok(row) = st.catalog.get(id)
+    {
+        value["session"]["label"] = json!(row.label);
+        value["session"]["text"] = json!(crate::catalog::Draft::new(row).text);
+    }
     if let Some(id) = v["id"].as_str() {
         let (table, revision) = Table::load(&dir)?;
         let current = table.entries.iter().find(|r| r.id == id);
@@ -688,6 +697,98 @@ mod tests {
                 victory: root.join("absent.exe"),
             },
         })
+    }
+
+    #[test]
+    fn published_take_is_editable_without_overwriting_draft_approval_or_trash() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let st = test_studio(root)?;
+        let id = &st.catalog.rows[0].id;
+        st.update(id, |e| {
+            e.draft.text = "Правка".into();
+            Ok(())
+        })?;
+        let src = root.join("sample.wav");
+        write_wav(&src, 48000, 960)?;
+        let data = fs::read(src)?;
+        let hash = blake3::hash(&data).to_string();
+        let dir = root.join("live");
+        atomic(&dir.join(format!("takes/{hash}.wav")), &data, false)?;
+        let mut r = route(id);
+        r["take"] = json!(hash);
+        atomic(
+            &dir.join("current.json"),
+            &serde_json::to_vec(&json!({"version":1,"entries":[r]}))?,
+            false,
+        )?;
+        library::refresh(&st);
+        library::refresh(&st);
+        let take = st.library.lock().unwrap().lines[id].clone();
+        assert_eq!(fs::read(st.take_path(id, &take, false)?)?, data);
+        st.update(id, |e| {
+            assert_eq!(e.draft.text, "Правка");
+            assert_eq!(e.takes.len(), 1);
+            assert!(e.selected.is_none());
+            e.trash.push(e.takes.remove(0));
+            Ok(())
+        })?;
+        library::refresh(&st);
+        assert!(st.project.lock().unwrap()[id].takes.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "VICTORY_TEST_STUDIO_DIR must name a fresh directory, paired with the HLE test"]
+    fn receive_isolated_engine_miss() -> Result<()> {
+        let dir = PathBuf::from(std::env::var_os("VICTORY_TEST_STUDIO_DIR").context("test dir")?);
+        fs::create_dir(&dir)?;
+        let st = test_studio(&dir)?;
+        let _endpoint = relay::start(&st)?;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(60) {
+            let session = json!(*st.session.lock().unwrap());
+            if session["misses"] == 1 {
+                assert_eq!(session["last_miss"], "a".repeat(24));
+                assert!(session["at_ms"].as_u64().unwrap() > 0);
+                assert!(!dir.join("live/missing.jsonl").exists());
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        bail!("No live miss from HLE")
+    }
+
+    #[test]
+    fn receiver_accepts_real_framing_and_preserves_a_miss_after_disconnect() -> Result<()> {
+        use std::net::TcpStream;
+        let tmp = tempfile::tempdir()?;
+        let st = test_studio(tmp.path())?;
+        let endpoint = relay::start(&st)?;
+        let file = tmp.path().join("live/studio.sync");
+        let spec: Value = serde_json::from_slice(&fs::read(&file)?)?;
+        let mut client = TcpStream::connect(("127.0.0.1", spec["port"].as_u64().unwrap() as u16))?;
+        client.set_read_timeout(Some(Duration::from_secs(2)))?;
+        writeln!(client, "VOICE1 {} 42", spec["token"].as_str().unwrap())?;
+        let mut ok = [0; 3];
+        client.read_exact(&mut ok)?;
+        assert_eq!(&ok, b"OK\n");
+        let id = &st.catalog.rows[0].id;
+        writeln!(client, "{}", json!({"id":id,"seq":1,"pid":42,"at_ms":123}))?;
+        drop(client);
+        for _ in 0..100 {
+            if json!(*st.session.lock().unwrap())["connected"] == false {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let state = json!(*st.session.lock().unwrap());
+        assert_eq!(state["misses"], 1);
+        assert_eq!(state["last_miss"], *id);
+        assert_eq!(state["connected"], false);
+        drop(endpoint);
+        assert!(!file.exists());
+        Ok(())
     }
 
     #[test]

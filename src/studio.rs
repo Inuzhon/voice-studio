@@ -66,6 +66,8 @@ struct Task {
     action: Action,
 }
 pub struct Studio {
+    pub session: Mutex<crate::live::relay::Session>,
+    pub library: Mutex<crate::live::library::Library>,
     pub heard: Mutex<crate::live::Heard>,
     pub config: Config,
     pub catalog: Catalog,
@@ -80,6 +82,8 @@ impl Studio {
         let project = catalog::load_project(&config.root)?;
         let (tx, rx) = mpsc::channel::<Task>();
         let studio = Arc::new(Self {
+            session: Mutex::default(),
+            library: Mutex::default(),
             heard: Mutex::default(),
             config,
             catalog,

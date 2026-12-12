@@ -52,6 +52,7 @@ fn api(
     match arg(v, "op")? {
         "info" => {
             let mut info = st.info();
+            info["published"] = st.library.lock().unwrap().summary();
             let story = &st.catalog.story;
             info["story"] = json!({"groups":story.groups,"mapped":story.mapped,"direct":story.direct,"heard":st.heard.lock().unwrap().order.len()});
             if author.owner() {
@@ -75,6 +76,7 @@ fn api(
         "pilot" if author.owner() => live::pilot::report(st),
         "leadReport" => leads::results(st),
         "live" | "liveStatus" => live::api(st, author, v),
+        "sceneList" => Ok(st.library.lock().unwrap().scenes()),
         "review" | "save" => team::write(st, author, v, access.enabled),
         "feed" => team::feed(st, v),
         "changes" => {
@@ -149,6 +151,7 @@ fn api(
                 "heard" => Box::new(st.heard.lock().unwrap().order.clone().into_iter()),
                 _ => bail!("Неизвестный порядок"),
             };
+            let library = st.library.lock().unwrap();
             let p = st.project.lock().unwrap();
             let anchor = v["anchor"].as_str().unwrap_or("");
             let mut matches = Vec::new();
@@ -174,6 +177,7 @@ fn api(
                     "all" => true,
                     "star" => e.is_some_and(|x| x.draft.star),
                     "takes" => e.is_some_and(|x| !x.takes.is_empty()),
+                    "published" => library.lines.contains_key(&r.id),
                     "trash" => author.owner() && e.is_some_and(|x| !x.trash.is_empty()),
                     "ready" => e.is_some_and(|x| x.selected.is_some()),
                     "todo" => r.status == "single" && e.is_none_or(|x| x.selected.is_none()),
@@ -216,7 +220,7 @@ fn api(
                             .map(|s| s.percent())
                             .max_by(f64::total_cmp)
                     });
-                    json!({"row":r,"draft":e.map(|x|&x.draft),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best})
+                    json!({"row":r,"draft":e.map(|x|&x.draft),"published":library.lines.contains_key(&r.id),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best})
             }).collect::<Vec<_>>();
             Ok(json!({"count":count,"rows":results,"offset":page_offset,"position":position}))
         }
@@ -235,8 +239,9 @@ fn api(
             let trash=std::mem::take(&mut entry.trash).into_iter().filter(|_|author.owner())
                 .map(|t|json!({"id":t.id,"source":t.source,"created":t.created,"text":t.draft.text})).collect::<Vec<_>>();
             let ranks: Vec<_> = entry.takes.iter().map(delivery::rank).collect();
+            let published = st.library.lock().unwrap().lines.get(id).cloned();
             Ok(
-                json!({"row":r,"entry":entry,"trash":trash,"ranks":ranks,"revision":team::revision(&entry.draft)}),
+                json!({"row":r,"entry":entry,"published":published,"trash":trash,"ranks":ranks,"revision":team::revision(&entry.draft)}),
             )
         }
         "trashTake" | "restoreTake" => {
@@ -480,6 +485,9 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
         (serde_json::from_slice(&body)?, None)
     };
     author.allow(&v)?;
+    if v["op"] == "sceneAudio" {
+        return Ok(("audio/wav", live::library::clip(st, arg(&v, "id")?)?));
+    }
     if v["op"] == "pilotAudio" {
         ensure!(author.owner(), "Только для владельца");
         return Ok(("audio/wav", live::pilot::listen(st, arg(&v, "id")?)?));
@@ -681,6 +689,7 @@ fn main() -> Result<()> {
         return open(port);
     }
     let st = Studio::new(config)?;
+    live::library::observe(&st)?;
     live::observe(&st)?;
     let bind = if enabled {
         format!("0.0.0.0:{team_port}")
@@ -693,6 +702,9 @@ fn main() -> Result<()> {
         .to_ip()
         .context("Нет локального порта")?;
     let access = Arc::new(team::Access::new(&st.config.root, enabled, addr.port())?);
+    let _relay = live::relay::start(&st)
+        .map_err(|e| eprintln!("Прямая связь с игрой недоступна: {e}"))
+        .ok();
     fs::write(mode, if enabled { "team" } else { "local" })?;
     if enabled {
         println!("Команда · {addr} · Приглашения доступны локально в разделе «Команда».");
