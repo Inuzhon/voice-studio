@@ -1,0 +1,272 @@
+use super::*;
+
+struct Fixture {
+    temp: tempfile::TempDir,
+    catalog: Catalog,
+    heard: Mutex<Heard>,
+    session: Mutex<relay::Session>,
+}
+
+impl Host for Fixture {
+    fn root(&self) -> &Path {
+        self.temp.path()
+    }
+    fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+    fn heard(&self) -> &Mutex<Heard> {
+        &self.heard
+    }
+    fn session(&self) -> &Mutex<relay::Session> {
+        &self.session
+    }
+    fn project(&self) -> &Mutex<Project> {
+        unreachable!()
+    }
+    fn library(&self) -> &Mutex<library::Library> {
+        unreachable!()
+    }
+    fn take_path(&self, _: &str, _: &str, _: bool) -> Result<PathBuf> {
+        unreachable!()
+    }
+    fn update(&self, _: &str, _: impl FnOnce(&mut Entry) -> Result<()>) -> Result<()> {
+        unreachable!()
+    }
+}
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("voices.tsv");
+        fs::create_dir(temp.path().join("live"))?;
+        fs::write(
+            &path,
+            concat!(
+                "status\twave\tstream\tlabel\tspeaker_hint\tru\ten\tarchive\tbank\tcontainer\tselector\tstreams\tformat\tsamples48k\n",
+                "single\tw\ts\tLABEL\tLucia\tВсё хорошо\tFine\ta\tb\tc\t1\t1\tOpus-mono\t48000\n"
+            ),
+        )?;
+        Ok(Self {
+            catalog: Catalog::load(&path)?,
+            temp,
+            heard: Mutex::default(),
+            session: Mutex::default(),
+        })
+    }
+
+    fn poll(&self, args: Value) -> Result<Value> {
+        api(
+            self,
+            &Author {
+                id: "guest".into(),
+                name: "guest".into(),
+                role: "reviewer".into(),
+            },
+            &args,
+        )
+    }
+}
+
+fn hit(id: &str, seq: usize, session_ms: u64) -> String {
+    format!(
+        "{}\n",
+        json!({"pid":42,"session_ms":session_ms,"id":id,"seq":seq,"at_ms":seq})
+    )
+}
+
+#[test]
+fn appends_and_rotations_preserve_opening_gaps_with_or_without_studio() -> Result<()> {
+    let st = Fixture::new()?;
+    let dir = st.root().join("live");
+    let archive = dir.join("missing-archive");
+    fs::create_dir(&archive)?;
+    let older = dir.join("missing.1.jsonl");
+    let newest = dir.join("missing.jsonl");
+    let first = &st.catalog.rows[0].id;
+    let second = "1".repeat(24);
+    let third = "2".repeat(24);
+    let split = hit(&second, 2, 1);
+    fs::write(&newest, hit(first, 1, 1) + &split[..3])?;
+    let query = json!({"op":"liveStatus","missing":true});
+    let log = &st.poll(query.clone())?["missing"];
+    assert_eq!(log["total"], 1);
+    assert_eq!(log["skipped"], 1);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&newest)?
+        .write_all(&split.as_bytes()[3..])?;
+    assert_eq!(st.poll(query.clone())?["missing"]["skipped"], 0);
+    fs::rename(&newest, &older)?;
+    fs::write(&newest, split + &hit(&third, 3, 1))?;
+    assert_eq!(unresolved_misses(&st)?.len(), 3);
+    fs::rename(&older, archive.join("444-1000.jsonl"))?;
+    fs::rename(&newest, &older)?;
+    fs::write(&newest, hit(first, 4, 1))?;
+    fs::rename(&older, archive.join("111-2000.jsonl"))?;
+    fs::rename(&newest, &older)?;
+    fs::write(&newest, hit(first, 1, 9))?;
+    let log = &st.poll(query.clone())?["missing"];
+    assert_eq!(log["total"], 5);
+    assert_eq!(log["unique"], 3);
+    assert_eq!(log["items"][0]["count"], 3);
+    let ordered = unresolved_misses(&st)?
+        .into_iter()
+        .map(|h| h.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ordered, [first.clone(), second, third]);
+    *st.heard.lock().unwrap() = Heard::default();
+    assert_eq!(st.poll(query)?["missing"], *log);
+    Ok(())
+}
+
+#[test]
+fn search_and_session_filter_precede_pagination_even_for_reused_pid() -> Result<()> {
+    let st = Fixture::new()?;
+    let dir = st.root().join("live");
+    let id = &st.catalog.rows[0].id;
+    let mut bytes = hit(id, 1, 1) + &hit(id, 1, 2);
+    for seq in 2..=253 {
+        bytes.push_str(&hit(&format!("{seq:024x}"), seq, 2));
+    }
+    fs::write(dir.join("missing.jsonl"), bytes)?;
+    let mut cache = Cache::default();
+    cache.refresh(&dir)?;
+    let page = |query| cache.page(st.catalog(), &query);
+    let last = page(json!({"offset":250,"limit":50,"pid":42,"session_ms":2}))?;
+    assert_eq!(last["matched"], 253);
+    assert_eq!(last["items"].as_array().unwrap().len(), 3);
+    assert_eq!(last["items"][2]["id"], *id);
+    assert_eq!(last["items"][2]["count"], 1);
+    assert_eq!(page(json!({"pid":42,"session_ms":1}))?["total"], 1);
+    for search in ["Люсия", "ВСЕ хороШО", "LUCIA", "Label", id] {
+        let log = page(json!({"search":search,"offset":500}))?;
+        assert_eq!(log["offset"], 0);
+        if search == "Люсия" {
+            assert_eq!(log["matched"], 0);
+        } else {
+            assert_eq!(log["items"][0]["count"], 2);
+        }
+    }
+    cache.active.insert(id.clone());
+    let log = cache.page(st.catalog(), &json!({"search":"label","unresolved":true}))?;
+    assert_eq!(log["matched"], 0);
+    assert_eq!(log["remaining"], 252);
+    Ok(())
+}
+
+#[test]
+fn monitor_checks_header_only_and_plain_status_keeps_journal_cold() -> Result<()> {
+    let st = Fixture::new()?;
+    let dir = st.root().join("live");
+    fs::write(dir.join("missing.jsonl"), hit(&st.catalog.rows[0].id, 1, 1))?;
+    fs::write(dir.join("current.json"), "invalid")?;
+    let mut binary = vec![0; 80];
+    binary[..8].copy_from_slice(b"VSGLOB01");
+    binary[8] = 1;
+    binary[12] = 1;
+    fs::write(dir.join("global-v1.bin"), &binary)?;
+    fs::write(
+        dir.join("global-v1.json"),
+        json!({"version":1,"eligible":2,"covered":1,"anchors":1,"hash":"0".repeat(64)}).to_string(),
+    )?;
+    let plain = st.poll(json!({"op":"liveStatus"}))?;
+    assert!(plain.get("globalIndex").is_none());
+    assert!(plain.get("missingRevision").is_none());
+    let monitor = json!({"op":"liveStatus","monitor":true});
+    let summary = st.poll(monitor.clone())?;
+    assert_eq!(summary["globalIndex"]["covered"], 1);
+    assert_eq!(summary["session"]["global_lines"], Value::Null);
+    assert!(
+        st.heard
+            .lock()
+            .unwrap()
+            .journal
+            .lock()
+            .unwrap()
+            .journal
+            .segments
+            .is_empty()
+    );
+    fs::write(dir.join("global-v1.bin"), &binary[..48])?;
+    assert_eq!(st.poll(monitor)?["globalIndex"]["error"], true);
+    Ok(())
+}
+
+#[test]
+fn heard_history_separates_interrupted_tail_and_serializes_writers() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("story-heard.txt");
+    fs::write(&path, b"partial")?;
+    std::thread::scope(|scope| {
+        for i in 1..=8 {
+            let path = &path;
+            scope.spawn(move || append_heard(path, &format!("{i:024x}")).unwrap());
+        }
+    });
+    let text = fs::read_to_string(path)?;
+    assert!(text.starts_with("partial\n"));
+    assert_eq!(
+        text.lines()
+            .skip(1)
+            .filter(|id| hex(id, 24))
+            .collect::<HashSet<_>>()
+            .len(),
+        8
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "local timing probe with synthetic data"]
+fn journal_timings() -> Result<()> {
+    let st = Fixture::new()?;
+    let dir = st.root().join("live");
+    let archive = dir.join("missing-archive");
+    fs::create_dir(&archive)?;
+    let mut table = br#"{"version":1,"entries":[]}"#.to_vec();
+    table.resize(15 << 20, b' ');
+    fs::write(dir.join("current.json"), table)?;
+    for segment in 0..10 {
+        let mut bytes = String::new();
+        for seq in segment * 10_000..(segment + 1) * 10_000 {
+            bytes.push_str(&hit(&format!("{:024x}", seq % 20_000), seq, 1));
+        }
+        let file = match segment {
+            9 => dir.join("missing.jsonl"),
+            8 => dir.join("missing.1.jsonl"),
+            _ => archive.join(format!("23-{segment}.jsonl")),
+        };
+        fs::write(file, bytes)?;
+    }
+    for label in ["last", "marked"] {
+        fs::write(
+            dir.join(format!("{label}.json")),
+            json!({"id":st.catalog.rows[0].id,"seq":1,"at_ms":1,"replaced":false}).to_string(),
+        )?;
+    }
+    for monitor in [false, true] {
+        let start = Instant::now();
+        for _ in 0..1000 {
+            st.poll(json!({"op":"liveStatus","monitor":monitor}))?;
+        }
+        eprintln!(
+            "status monitor={monitor}: {:?}/poll",
+            start.elapsed() / 1000
+        );
+    }
+    let page = json!({"op":"liveStatus","missing":true,"limit":50});
+    let start = Instant::now();
+    let result = st.poll(page.clone())?;
+    eprintln!("first page: {:?}", start.elapsed());
+    assert_eq!(result["missing"]["total"], 100_000);
+    assert_eq!(result["missing"]["unique"], 20_000);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("missing.jsonl"))?
+        .write_all(hit(&st.catalog.rows[0].id, 100_001, 1).as_bytes())?;
+    let start = Instant::now();
+    let result = st.poll(page)?;
+    eprintln!("append + page: {:?}", start.elapsed());
+    assert_eq!(result["missing"]["total"], 100_001);
+    Ok(())
+}

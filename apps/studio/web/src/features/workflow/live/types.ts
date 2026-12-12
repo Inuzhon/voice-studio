@@ -8,9 +8,16 @@ export interface GameEvent {
   text?: string
 }
 export interface GameEvents {
+  missingRevision?: string
+  catalogLines?: number
+  globalIndex?:
+    { error: true } | { covered: number; eligible: number; anchors: number; hash: string } | null
   session?: {
     connected: boolean
     pid: number
+    session_ms?: number | null
+    global_lines?: number | null
+    global_pairs?: number | null
     misses: number
     mono: number
     dual: number
@@ -35,6 +42,10 @@ export interface LiveStatus extends GameEvents {
   selected: string | null
 }
 export interface MissLog {
+  sessions: Array<{ pid: number; session_ms: number; total: number; at_ms: number }>
+  offset: number
+  limit: number
+  matched: number
   total: number
   unique: number
   remaining: number

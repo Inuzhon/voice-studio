@@ -9,6 +9,9 @@ use std::sync::{Arc, Weak};
 pub struct Session {
     connected: bool,
     pid: u32,
+    session_ms: Option<u64>,
+    global_lines: Option<u32>,
+    global_pairs: Option<u32>,
     at_ms: u64,
     misses: u64,
     last_miss: Option<String>,
@@ -24,6 +27,9 @@ pub struct Session {
 #[derive(Deserialize)]
 struct Report {
     pid: u32,
+    session_ms: Option<u64>,
+    global_lines: Option<u32>,
+    global_pairs: Option<u32>,
     at_ms: u64,
     anchors: u64,
     mono: u64,
@@ -42,12 +48,16 @@ impl Session {
     fn receive(&mut self, data: &str) -> Result<()> {
         if let Ok(hit) = serde_json::from_str::<Miss>(data) {
             ensure!(hit.pid == self.pid && hex(&hit.id, 24));
+            self.session_ms = hit.session_ms.or(self.session_ms);
             self.at_ms = hit.at_ms;
             self.misses = self.misses.saturating_add(1);
             self.last_miss = Some(hit.id);
         } else {
             let frame: Report = serde_json::from_str(data)?;
             ensure!(frame.pid == self.pid && frame.routes.iter().all(|r| hex(&r.id, 24)));
+            self.session_ms = frame.session_ms;
+            self.global_lines = frame.global_lines;
+            self.global_pairs = frame.global_pairs;
             self.at_ms = frame.at_ms;
             self.anchors = frame.anchors;
             self.mono = self.mono.saturating_add(frame.mono);
@@ -148,6 +158,24 @@ fn rejects_other_sessions_and_counts_dubbed_frames() {
         "routes":[{"id":"a".repeat(24),"starts":1,"dub_frames":48000}]})
     .to_string();
     s.receive(&frame).unwrap();
+    assert_eq!(s.global_lines, None);
+    let mut next: Value = serde_json::from_str(&frame).unwrap();
+    next["global_lines"] = json!(0);
+    next["global_pairs"] = json!(0);
+    next["session_ms"] = json!(8);
+    next["routes"] = json!([]);
+    next["mono"] = json!(0);
+    next["dual"] = json!(0);
+    next["stereo"] = json!(0);
+    s.receive(&next.to_string()).unwrap();
+    assert_eq!(s.global_lines, Some(0));
+    next["global_lines"] = json!(427);
+    next["global_pairs"] = json!(981);
+    s.receive(&next.to_string()).unwrap();
+    assert_eq!(
+        (s.global_lines, s.global_pairs, s.session_ms),
+        (Some(427), Some(981), Some(8))
+    );
     assert_eq!(
         (s.misses, s.dub_frames, s.starts, s.mono, s.dual, s.stereo),
         (1, 48000, 1, 2, 3, 4)

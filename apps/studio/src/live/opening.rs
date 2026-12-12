@@ -126,36 +126,13 @@ fn parse(s: &str) -> Result<Vec<Cue>> {
     Ok(cues)
 }
 fn gaps(st: &Studio, root: &Path, extract: bool) -> Result<()> {
-    let dir = st.config.root.join("live");
-    let book = Table::load(&dir)?.0;
-    let mut ids = HashSet::new();
+    let misses: Vec<Miss> = voice_live::unresolved_misses(st)?;
     let mut rows = Vec::new();
-    for name in ["missing.1.jsonl", "missing.jsonl"] {
-        let path = dir.join(name);
-        if !path.try_exists()? {
+    for hit in misses {
+        let Ok(row) = st.catalog.get(&hit.id) else {
             continue;
-        }
-        let data = bounded(&path, 2 << 20)?;
-        for line in data
-            .split_inclusive(|&b| b == b'\n')
-            .filter(|l| l.ends_with(b"\n"))
-        {
-            let Ok(hit) = serde_json::from_slice::<Miss>(line) else {
-                continue;
-            };
-            if !ids.insert(hit.id.clone())
-                || !book
-                    .entries
-                    .iter()
-                    .any(|e| e.id == hit.id && e.take.is_none())
-            {
-                continue;
-            }
-            let Ok(row) = st.catalog.get(&hit.id) else {
-                continue;
-            };
-            rows.push(json!({"id":row.id,"label":row.label,"ms":row.samples/48,"hint":row.hint,"text":row.ru,"en":row.en,"wave":row.wave,"container":row.container,"pid":hit.pid,"at_ms":hit.at_ms}));
-        }
+        };
+        rows.push(json!({"id":row.id,"label":row.label,"ms":row.samples/48,"hint":row.hint,"text":row.ru,"en":row.en,"wave":row.wave,"container":row.container,"pid":hit.pid,"at_ms":hit.at_ms}));
     }
     let output = root.join("revision");
     fs::create_dir_all(&output)?;

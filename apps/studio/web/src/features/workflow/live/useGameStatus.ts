@@ -25,12 +25,16 @@ export function usePollGame(enabled: boolean) {
   }, [visible, current])
   useEffect(() => {
     if (!enabled) return
+    return () => useGame.setState({ events: undefined, failed: false, seen: '' })
+  }, [enabled])
+  useEffect(() => {
+    if (!enabled) return
     let closed = false
     let timer: number
     async function poll() {
       if (!document.hidden) {
         try {
-          const events = await api<GameEvents>('liveStatus')
+          const events = await api<GameEvents>('liveStatus', { monitor: visible })
           if (!closed) useGame.setState({ events, failed: false })
         } catch {
           if (!closed) useGame.setState({ failed: true })
@@ -42,7 +46,6 @@ export function usePollGame(enabled: boolean) {
     return () => {
       closed = true
       window.clearTimeout(timer)
-      useGame.setState({ events: undefined, failed: false, seen: '' })
     }
-  }, [enabled])
+  }, [enabled, visible])
 }

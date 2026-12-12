@@ -82,14 +82,20 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
       <div className="wf-between">
         <span>
           {state
-            ? state.tracked + ' отслеживается · ' + state.published + ' с подменой'
-            : 'Отслеживание в VIctory'}
+            ? 'В таблице ' + state.tracked + ' · с подменой ' + state.published
+            : 'Реплики в VIctory'}
         </span>
         <button className="btn" disabled={busy} onClick={refresh}>
           <RefreshCw size={14} /> Обновить
         </button>
       </div>
-      {latest?.session && <Session session={latest.session} />}
+      {latest?.session && (
+        <Session
+          session={latest.session}
+          catalogLines={latest.catalogLines}
+          disk={latest.globalIndex === undefined ? state?.globalIndex : latest.globalIndex}
+        />
+      )}
       <div className="wf-grid">
         <EventCard marked event={latest?.marked} />
         <EventCard event={last} />
@@ -101,12 +107,13 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
         <summary>Журнал пропусков</summary>
         {expanded && (
           <Misses
+            session={latest?.session}
             eventKey={[
               version,
               latest?.session?.pid,
               latest?.session?.misses,
               latest?.session?.connected,
-              latest?.session?.connected ? '' : last?.seq,
+              latest?.missingRevision ?? last?.at_ms,
             ].join('/')}
           />
         )}
@@ -117,7 +124,7 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
           <div className="wf-between">
             <strong>{row.label || row.wave}</strong>
             <span className={state.active ? 'good' : 'muted'}>
-              {state.active ? 'Дубль в игре' : state.watching ? 'Оригинал' : 'Вне отслеживания'}
+              {state.active ? 'Дубль в игре' : state.watching ? 'Оригинал' : 'Нет в таблице'}
             </span>
           </div>
           <p>

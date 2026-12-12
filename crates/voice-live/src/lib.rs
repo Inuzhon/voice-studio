@@ -1,4 +1,6 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
+mod journal;
+pub use journal::unresolved_misses;
 pub mod library;
 pub mod relay;
 #[cfg(test)]
@@ -399,6 +401,8 @@ fn change(st: &impl Host, v: &Value, dir: &Path) -> Result<()> {
 pub struct Heard {
     pub order: Vec<usize>,
     seen: HashSet<usize>,
+    journal: std::sync::Arc<Mutex<journal::Cache>>,
+    coverage: std::sync::Arc<Mutex<journal::Coverage>>,
 }
 impl Heard {
     fn add(&mut self, index: usize) {
@@ -451,15 +455,29 @@ pub fn observe_snapshot(st: &impl Host, last: &Path, path: &Path) -> Result<()> 
     if heard.seen.contains(&i) {
         return Ok(());
     }
-    let mut data = String::new();
-    for &index in &heard.order {
-        data.push_str(&st.catalog().rows[index].id);
-        data.push('\n');
-    }
-    data.push_str(&event.id);
-    data.push('\n');
-    atomic(path, data.as_bytes(), path.exists())?;
+    // The global index can produce over 100k first encounters. Keep the
+    // observer's write bounded and serialize it with the in-memory order.
+    append_heard(path, &event.id)?;
     heard.add(i);
+    Ok(())
+}
+
+fn append_heard(path: &Path, id: &str) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    file.lock()?;
+    let mut last = *b"\n";
+    if file.metadata()?.len() > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+    }
+    // Keep an incomplete tail isolated without discarding earlier records.
+    let separator = if last[0] == b'\n' { "" } else { "\n" };
+    file.write_all(format!("{separator}{id}\n").as_bytes())?;
     Ok(())
 }
 fn event(st: &impl Host, path: &Path) -> Result<Value> {
@@ -471,21 +489,17 @@ fn event(st: &impl Host, path: &Path) -> Result<Value> {
     let label = st.catalog().get(&data.id).ok().map(|row| &row.label);
     let mut value = json!(data);
     value["label"] = json!(label);
-    if label.is_none()
-        && let Ok(raw) = bounded(&st.root().join("opening/active.json"), 16 << 20)
-        && let Ok(scenes) = serde_json::from_slice::<Vec<SceneLine>>(&raw)
-        && let Some(scene) = scenes.iter().find(|line| line.id == data.id)
-    {
-        value["scene"] = json!(scene.label);
-        value["text"] = json!(scene.text);
+    if label.is_none() {
+        journal::add_scene(st, &data.id, &mut value);
     }
     Ok(value)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Miss {
     pub id: String,
     pub pid: u32,
+    pub session_ms: Option<u64>,
     pub seq: u64,
     pub at_ms: u64,
 }
@@ -495,94 +509,6 @@ struct SceneLine {
     id: String,
     label: String,
     text: String,
-}
-
-// The bounded journal is read only when the panel requests it. A rollover may
-// expose the same event twice. Its sequence is local to one game process.
-fn missing(st: &impl Host, dir: &Path) -> Result<Value> {
-    let mut seen = HashSet::new();
-    let mut rows = BTreeMap::<String, (u64, usize)>::new();
-    let mut skipped = 0usize;
-    for name in ["missing.1.jsonl", "missing.jsonl"] {
-        let path = dir.join(name);
-        if !path.try_exists()? {
-            continue;
-        }
-        let bytes = bounded(&path, 2 << 20)?;
-        for line in bytes.split(|&b| b == b'\n').filter(|s| !s.is_empty()) {
-            let Ok(hit) = serde_json::from_slice::<Miss>(line) else {
-                skipped += 1;
-                continue;
-            };
-            if !hex(&hit.id, 24) || hit.at_ms > 8_640_000_000_000_000 {
-                skipped += 1;
-                continue;
-            }
-            if seen.insert((hit.pid, hit.seq, hit.at_ms)) {
-                let (last, count) = rows.entry(hit.id).or_default();
-                *last = (*last).max(hit.at_ms);
-                *count += 1;
-            }
-        }
-    }
-    let unique = rows.len();
-    // The journal stays intact, including misses from earlier releases.
-    let active = Table::load(dir)?
-        .0
-        .entries
-        .into_iter()
-        .filter(|r| r.take.is_some() && rows.contains_key(&r.id))
-        .map(|r| r.id)
-        .collect::<HashSet<_>>();
-    let mut recent = rows.into_iter().collect::<Vec<_>>();
-    recent.sort_by_key(|(id, (last, _))| (active.contains(id), std::cmp::Reverse(*last)));
-    recent.truncate(100);
-    let mut scenes = BTreeMap::new();
-    let mut scene_error = false;
-    let path = st.root().join("opening/active.json");
-    if recent
-        .iter()
-        .any(|(id, _)| !st.catalog().lookup.contains_key(id))
-        && path.is_file()
-    {
-        match bounded(&path, 16 << 20)
-            .and_then(|data| Ok(serde_json::from_slice::<Vec<SceneLine>>(&data)?))
-        {
-            Ok(lines) => {
-                for line in lines {
-                    scenes.insert(line.id, (line.label, line.text));
-                }
-            }
-            Err(_) => scene_error = true,
-        }
-    }
-    let markup = regex::Regex::new(r"~[^~]*~")?;
-    let mut items = Vec::new();
-    for (id, (last, count)) in recent {
-        let (source, label, text) = if let Ok(row) = st.catalog().get(&id) {
-            ("catalog", &row.label, &row.ru)
-        } else if let Some((label, text)) = scenes.get(&id) {
-            ("opening", label, text)
-        } else {
-            items.push(json!({"id":id,"source":"unknown","at_ms":last,"count":count}));
-            continue;
-        };
-        let text = markup
-            .replace_all(text, " ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        items.push(json!({"id":id,"label":label,"text":text,"source":source,
-            "at_ms":last,"count":count}));
-    }
-    let resolved = items
-        .iter()
-        .filter_map(|row| row["id"].as_str())
-        .filter(|id| active.contains(*id))
-        .collect::<Vec<_>>();
-    Ok(json!({"items":items,"total":seen.len(),"unique":unique,
-        "resolved":resolved,"remaining":unique-active.len(),
-        "skipped":skipped,"sceneError":scene_error}))
 }
 
 pub fn api(st: &impl Host, author: &Author, v: &Value) -> Result<Value> {
@@ -600,8 +526,13 @@ pub fn api(st: &impl Host, author: &Author, v: &Value) -> Result<Value> {
     let mut value =
         json!({"eventError":last.is_err()||marked.is_err(),"last":last.ok(),"marked":marked.ok()});
     if v["op"] == "liveStatus" && v["missing"] == true {
-        value["missing"] = missing(st, &dir)?;
+        value["missing"] = journal::page(st, &dir, v)?;
     }
+    if v["monitor"] == true || v["id"].is_string() || v["missing"] == true {
+        value["missingRevision"] = json!(journal::revision(&dir));
+        value["globalIndex"] = journal::coverage(st, &dir);
+    }
+    value["catalogLines"] = json!(st.catalog().unique);
     value["session"] = json!(*st.session().lock().unwrap());
     if let Some(id) = value["session"]["last_miss"].as_str()
         && let Ok(row) = st.catalog().get(id)
