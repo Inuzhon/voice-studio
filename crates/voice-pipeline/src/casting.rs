@@ -210,7 +210,7 @@ impl Session<'_> {
                     fs::create_dir(&dir)?;
                     let raw = dir.join("raw.wav");
                     show("Синтез речи");
-                    let default_voice = engine == "Qwen3-TTS" && sample.is_none();
+                    let default_voice = voice_engine::qwen::is_qwen(engine) && sample.is_none();
                     renderer.render(
                         self.root,
                         &draft.text,

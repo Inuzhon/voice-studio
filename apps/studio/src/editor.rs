@@ -134,7 +134,9 @@ impl Fragment {
         }
         let root = &st.config.root;
         let sample = match self.reference.as_str() {
-            "" if self.engine == "Qwen3-TTS" && input.is_none() => Some(st.original(line)?),
+            "" if voice_engine::qwen::is_qwen(&self.engine) && input.is_none() => {
+                Some(st.original(line)?)
+            }
             "" => None,
             "original" => Some(st.original(line)?),
             "base" => Some(take_path(st, line, &self.base)?),

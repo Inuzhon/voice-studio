@@ -55,6 +55,13 @@ const MODELS: &[Model] = &[
         guide: "qwen",
     },
     Model {
+        id: "qwen17",
+        name: "Qwen3-TTS · 1.7B Base",
+        prefix: "qwen/weights-1.7b/",
+        base: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/resolve/fd4b254389122332181a7c3db7f27e918eec64e3/",
+        guide: "qwen",
+    },
+    Model {
         id: "vox",
         name: "VoxCPM2",
         prefix: "vox/weights/",
@@ -75,6 +82,9 @@ struct Asset {
     sha: &'static str,
 }
 impl Model {
+    fn runtime_id(&self) -> &'static str {
+        if self.id == "qwen17" { "qwen" } else { self.id }
+    }
     fn files(&self) -> impl Iterator<Item = Asset> {
         include_str!("model-files.txt")
             .lines()
@@ -96,7 +106,7 @@ impl Model {
     }
     fn runtime(&self, root: &Path) -> &'static str {
         let has = |p: &str| root.join(p).is_file();
-        match self.id {
+        match self.runtime_id() {
             "emotion"
                 if bundled("emotion/Emotion.exe").is_none() && !has("emotion/bin/Emotion.exe") =>
             {
@@ -120,13 +130,13 @@ impl Model {
         }
     }
     fn env_ready(&self, root: &Path) -> bool {
-        let module = match self.id {
+        let module = match self.runtime_id() {
             "gigaam" => "gigaam/__init__.py",
             "qwen" => "qwen_tts/__init__.py",
             "vox" => "voxcpm/cli.py",
             _ => return true,
         };
-        let dir = root.join(self.id).join("runtime");
+        let dir = root.join(self.runtime_id()).join("runtime");
         dir.join("Scripts/python.exe").is_file()
             && dir.join("Lib/site-packages").join(module).is_file()
     }
@@ -300,6 +310,7 @@ fn hidden(_cmd: &mut Command) {
     }
 }
 fn install_env(root: &Path, m: &Model) -> Result<()> {
+    let m = model(m.runtime_id())?;
     ensure!(matches!(m.id, "gigaam" | "qwen" | "vox"));
     ensure!(
         fs2::available_space(root)? > 6 * 1024 * 1024 * 1024,
@@ -403,7 +414,7 @@ pub fn api(root: &Path, v: &Value) -> Result<Value> {
             v["confirmed"] == true && matches!(action, "install" | "verify" | "runtime"),
             "Подтверди действие"
         );
-        ensure!(action != "runtime" || matches!(m.id, "vox" | "qwen" | "gigaam"));
+        ensure!(action != "runtime" || matches!(m.runtime_id(), "vox" | "qwen" | "gigaam"));
         let mut job = JOB.lock().unwrap();
         ensure!(
             !job.as_ref().is_some_and(|p| p.active)
@@ -516,7 +527,7 @@ mod tests {
             assert!(crate::team::allow(&user, &request).is_err());
         }
         assert!(api(d.path(), &request).is_err());
-        assert_eq!(missing(d.path()), 6);
+        assert_eq!(missing(d.path()), 7);
         assert_eq!(fs::read_dir(d.path())?.count(), 0);
         Ok(())
     }
@@ -530,7 +541,9 @@ mod tests {
                 assert!(a.sha.len() == 64 && a.sha.bytes().all(|c| c.is_ascii_hexdigit()));
             }
         }
-        assert_eq!(paths.len(), 25);
+        assert_eq!(paths.len(), 36);
+        assert_eq!(model("qwen17").unwrap().runtime_id(), "qwen");
+        assert_eq!(model("qwen17").unwrap().files().count(), 11);
         assert!(model("../malicious").is_err());
     }
     #[test]

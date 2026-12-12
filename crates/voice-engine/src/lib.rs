@@ -1,6 +1,6 @@
 //! Synthesis for whole takes and fragments. Only a previously confirmed order
 //! can select a remote engine. Local batches cannot submit paid requests.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, path::Path};
 use voice_speech::zonos;
 
@@ -11,25 +11,27 @@ mod vox;
 pub use remote::{Order, decode};
 
 const VOX: &str = "VoxCPM2";
-const QWEN: &str = "Qwen3-TTS";
 const ZONOS: &str = "ZONOS3-Mini";
 
 pub fn is_local(name: &str) -> bool {
-    matches!(name, VOX | QWEN | ZONOS)
+    matches!(name, VOX | ZONOS) || qwen::is_qwen(name)
 }
 
 /// Read installed model status without starting workers or opening the key vault.
 pub fn status(root: &Path) -> BTreeMap<&'static str, String> {
-    BTreeMap::from([
+    let mut models = BTreeMap::from([
         (VOX, vox::status(&root.join("vox"))),
-        (QWEN, qwen::status(root).to_owned()),
         (ZONOS, zonos::status(&root.join("zonos"))),
-    ])
+    ]);
+    for mode in qwen::Variant::ALL {
+        models.insert(mode.name(), qwen::status(root, mode));
+    }
+    models
 }
 
 pub enum Engine<'a> {
     Vox,
-    Qwen,
+    Qwen(qwen::Variant),
     Zonos,
     Remote(&'a Order),
 }
@@ -42,9 +44,11 @@ impl<'a> Engine<'a> {
         }
         Ok(match name {
             VOX => Self::Vox,
-            QWEN => Self::Qwen,
             ZONOS => Self::Zonos,
-            _ => bail!("Неизвестная модель или нет подтверждённого заказа"),
+            _ => Self::Qwen(
+                qwen::Variant::parse(name)
+                    .context("Неизвестная модель или нет подтверждённого заказа")?,
+            ),
         })
     }
 
@@ -59,7 +63,7 @@ impl<'a> Engine<'a> {
         match self {
             Self::Zonos => zonos_style,
             Self::Vox => style,
-            Self::Qwen | Self::Remote(_) => "",
+            Self::Qwen(_) | Self::Remote(_) => "",
         }
     }
 
@@ -74,7 +78,13 @@ impl<'a> Engine<'a> {
         ensure!(!out.try_exists()?, "Файл дубля уже существует");
         match self {
             Self::Vox => vox::synth(&root.join("vox"), text, style, sample, out),
-            Self::Qwen => qwen::synth(root, text, sample.context("Нужен образец голоса")?, out),
+            Self::Qwen(mode) => qwen::render(
+                root,
+                *mode,
+                text,
+                sample.context("Нужен образец голоса")?,
+                out,
+            ),
             Self::Zonos => zonos::synth(&root.join("zonos"), text, style, sample, out),
             Self::Remote(order) => order.render_inner(text, out, false).map(|_| ()),
         }
@@ -96,6 +106,7 @@ pub fn synth(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const QWEN: &str = "Qwen3-TTS";
 
     #[test]
     fn no_paid_fallback_and_no_launch_on_missing_reference() -> Result<()> {
@@ -121,7 +132,26 @@ mod tests {
     fn status_matches_local_routes_and_styles() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let models = status(dir.path());
-        assert_eq!(models.len(), 3);
+        assert_eq!(models.len(), 6);
+        for mode in qwen::Variant::ALL {
+            let id = mode.name();
+            assert!(is_local(id) && models.contains_key(id));
+            assert!(matches!(Engine::new(id,None)?, Engine::Qwen(actual) if actual == mode));
+            assert!(
+                synth(
+                    dir.path(),
+                    id,
+                    "Тест",
+                    "",
+                    None,
+                    &dir.path().join("test.wav")
+                )
+                .unwrap_err()
+                .to_string()
+                .contains("образец")
+            );
+        }
+        assert!(!is_local("Qwen3-TTS unknown"));
         for (engine, style) in [(VOX, "тихо"), (ZONOS, "seed=3"), (QWEN, "")] {
             assert!(is_local(engine));
             assert!(!models[engine].starts_with("OK"));

@@ -538,7 +538,7 @@ impl Studio {
             } => {
                 progress("Извлекаю оригинал");
                 let original = self.original(&t.line)?;
-                if engine == "Qwen3-TTS" && voice.is_empty() {
+                if voice_engine::qwen::is_qwen(&engine) && voice.is_empty() {
                     voice = "original".into();
                 }
                 let sample = match voice.as_str() {

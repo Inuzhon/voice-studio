@@ -1,4 +1,4 @@
-//! CPU-only batch and single-line rendering with the official qwen-tts package.
+//! CPU benchmark and single-line rendering with the official qwen-tts package.
 use anyhow::{Context, Result, ensure};
 use pyo3::{
     prelude::*,
@@ -18,6 +18,81 @@ struct Row {
     actor: String,
     text: String,
     wav: PathBuf,
+}
+#[test]
+#[ignore = "Needs the Studio Python runtime, QWEN_STUDIO_ROOT and QWEN_TEST_RUNTIME=cpu or cuda"]
+fn offline_runtime_and_weights() -> Result<()> {
+    let root = PathBuf::from(std::env::var("QWEN_STUDIO_ROOT")?).join("qwen");
+    let runtime = std::env::var("QWEN_TEST_RUNTIME")?;
+    ensure!(matches!(runtime.as_str(), "cuda" | "cpu"));
+    ensure!(std::env::var("CUDA_VISIBLE_DEVICES")? == "-1");
+    Python::attach(|py| -> Result<()> {
+        let torch = py.import("torch")?;
+        let cuda = !torch.getattr("version")?.getattr("cuda")?.is_none();
+        ensure!(cuda == (runtime == "cuda"), "Wrong PyTorch build");
+        eprintln!(
+            "torch {} / torchaudio {}",
+            torch.getattr("__version__")?,
+            py.import("torchaudio")?.getattr("__version__")?
+        );
+        py.import("qwen_tts")?.getattr("Qwen3TTSModel")?;
+        let open = py.import("safetensors")?.getattr("safe_open")?;
+        for large in [false, true] {
+            let dir = Variant { large, cuda }.weights(&root);
+            for path in ["model.safetensors", "speech_tokenizer/model.safetensors"] {
+                let f = open.call1((dir.join(path).to_string_lossy(), "pt", "cpu"))?;
+                let count = f.call_method0("keys")?.len()?;
+                ensure!(count > 0);
+                eprintln!(
+                    "{} {path} {count} tensors",
+                    if large { "1.7B" } else { "0.6B" }
+                );
+            }
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn variant_separates_model_and_device() {
+    let root = Path::new("qwen");
+    for (flag, dir, cuda) in [
+        ("--single", "weights", false),
+        ("--single-cuda", "weights", true),
+        ("--single-17", "weights-1.7b", false),
+        ("--single-17-cuda", "weights-1.7b", true),
+    ] {
+        let variant = Variant::single(flag).unwrap();
+        assert_eq!(variant.weights(root), root.join(dir));
+        assert_eq!(variant.cuda, cuda);
+    }
+    assert_eq!(Variant::single("--single-unknown"), None);
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Variant {
+    large: bool,
+    cuda: bool,
+}
+
+impl Variant {
+    fn single(flag: &str) -> Option<Self> {
+        let (large, cuda) = match flag {
+            "--single" => (false, false),
+            "--single-17" => (true, false),
+            "--single-cuda" => (false, true),
+            "--single-17-cuda" => (true, true),
+            _ => return None,
+        };
+        Some(Self { large, cuda })
+    }
+
+    fn weights(self, root: &Path) -> PathBuf {
+        root.join(if self.large {
+            "weights-1.7b"
+        } else {
+            "weights"
+        })
+    }
 }
 fn read(path: &Path) -> Result<Vec<Row>> {
     let tsv = fs::read_to_string(path)?;
@@ -127,12 +202,34 @@ struct Engine<'py> {
     prompts: HashMap<PathBuf, Bound<'py, PyAny>>,
 }
 impl<'py> Engine<'py> {
-    fn load(py: Python<'py>, root: &Path) -> PyResult<Self> {
+    fn load(py: Python<'py>, root: &Path, variant: Variant) -> PyResult<Self> {
         let torch = py.import("torch")?;
         torch.call_method1("set_num_threads", (4,))?;
         torch.call_method1("set_num_interop_threads", (1,))?;
         let kw = PyDict::new(py);
-        kw.set_item("device_map", "cpu")?;
+        if variant.cuda {
+            let cuda = torch.getattr("cuda")?;
+            if !cuda.call_method0("is_available")?.is_truthy()?
+                || !cuda.call_method0("is_bf16_supported")?.is_truthy()?
+            {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                    "CUDA с BF16 недоступна. Выбери CPU.",
+                ));
+            }
+            let free = cuda
+                .call_method0("mem_get_info")?
+                .get_item(0)?
+                .extract::<u64>()?;
+            let needed = if variant.large { 6 } else { 4 };
+            if (free >> 30) < needed {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "Для Qwen нужно {needed} ГиБ свободной видеопамяти, доступно {} МиБ. Выбери CPU или освободи карту.",
+                    free >> 20
+                )));
+            }
+        }
+        let device = if variant.cuda { "cuda:0" } else { "cpu" };
+        kw.set_item("device_map", device)?;
         kw.set_item("dtype", torch.getattr("bfloat16")?)?;
         kw.set_item("local_files_only", true)?;
         kw.set_item("attn_implementation", "sdpa")?;
@@ -141,9 +238,19 @@ impl<'py> Engine<'py> {
             .getattr("Qwen3TTSModel")?
             .call_method(
                 "from_pretrained",
-                (root.join("weights").to_string_lossy(),),
+                (variant.weights(root).to_string_lossy(),),
                 Some(&kw),
             )?;
+        let actual = net.getattr("device")?.str()?.to_string();
+        if actual != device {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "Вместо {device} загружено {actual}"
+            )));
+        }
+        eprintln!(
+            "Qwen3-TTS {} device={actual}",
+            if variant.large { "1.7B" } else { "0.6B" }
+        );
         Ok(Self {
             net,
             torch,
@@ -273,7 +380,7 @@ fn publish(wav: &Path, dest: &Path) -> Result<u32> {
     Ok(samples)
 }
 
-fn single(root: &Path, reference: &Path, dest: &Path, seed: u32) -> Result<()> {
+fn single(root: &Path, reference: &Path, dest: &Path, seed: u32, variant: Variant) -> Result<()> {
     ensure!(
         dest.extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("wav")),
@@ -292,7 +399,7 @@ fn single(root: &Path, reference: &Path, dest: &Path, seed: u32) -> Result<()> {
         fs2::available_space(parent)? > 10_000_000,
         "Недостаточно места для дубля"
     );
-    memory(14)?;
+    memory(if variant.large { 18 } else { 14 })?;
     let temp = tempfile::tempdir_in(parent)?;
     let row = Row {
         id: String::new(),
@@ -301,7 +408,8 @@ fn single(root: &Path, reference: &Path, dest: &Path, seed: u32) -> Result<()> {
         wav: reference.to_owned(),
     };
     Python::attach(|py| -> Result<()> {
-        let mut engine = guarded(|| Engine::load(py, root)).inspect_err(|e| e.print(py))?;
+        let mut engine =
+            guarded(|| Engine::load(py, root, variant)).inspect_err(|e| e.print(py))?;
         memory(2)?;
         guarded(|| engine.generate(&[&row], &[&row], seed, false, temp.path()))
             .inspect_err(|e| e.print(py))?;
@@ -314,14 +422,16 @@ fn single(root: &Path, reference: &Path, dest: &Path, seed: u32) -> Result<()> {
 
 fn main() -> Result<()> {
     let a: Vec<_> = std::env::args().skip(1).collect();
-    let is_single = a.get(1).is_some_and(|s| s == "--single");
+    let single_mode = a.get(1).and_then(|s| Variant::single(s));
+    let is_single = single_mode.is_some();
+    let variant = single_mode.unwrap_or_default();
     ensure!(
         !a.is_empty()
             && ((is_single && a.len() == 5)
                 || a[1..]
                     .iter()
                     .all(|s| ["--dry-run", "--first", "--fixed"].contains(&s.as_str()))),
-        "qwen-batch <voice-studio> [--dry-run] [--first] [--fixed] | --single <reference.wav> <output.wav> <seed u32>"
+        "qwen-batch <voice-studio> [--dry-run] [--first] [--fixed] | --single[-17][-cuda] <reference.wav> <output.wav> <seed u32>"
     );
     let dry = a.iter().any(|s| s == "--dry-run");
     let only_first = a.iter().any(|s| s == "--first");
@@ -329,26 +439,33 @@ fn main() -> Result<()> {
     let data = Path::new(&a[0]);
     let root = data.join("qwen");
     let bench = data.join("cast100");
+    let weights = variant.weights(&root);
+    let bytes = if variant.large {
+        3_857_413_744
+    } else {
+        1_829_344_272
+    };
     ensure!(
         data.is_absolute()
-            && root.join("weights/model.safetensors").metadata()?.len() == 1829344272
-            && root
-                .join("weights/speech_tokenizer/model.safetensors")
+            && weights.join("model.safetensors").metadata()?.len() == bytes
+            && weights
+                .join("speech_tokenizer/model.safetensors")
                 .metadata()?
                 .len()
                 == 682293092,
         "Invalid Qwen weights"
     );
     ensure!(
-        std::env::var("CUDA_VISIBLE_DEVICES").as_deref() == Ok("-1")
+        std::env::var("CUDA_VISIBLE_DEVICES").as_deref()
+            == Ok(if variant.cuda { "0" } else { "-1" })
             && std::env::var("HF_HUB_OFFLINE").as_deref() == Ok("1"),
-        "Require CUDA_VISIBLE_DEVICES=-1, HF_HUB_OFFLINE=1"
+        "Check CUDA_VISIBLE_DEVICES and HF_HUB_OFFLINE"
     );
     if is_single {
         let seed = a[4]
             .parse::<u32>()
             .context("Нужен seed от 0 до 4294967295")?;
-        return single(&root, Path::new(&a[2]), Path::new(&a[3]), seed);
+        return single(&root, Path::new(&a[2]), Path::new(&a[3]), seed, variant);
     }
     let tests = read(&bench.join("sources/test.tsv"))?;
     let refs = read(&bench.join("sources/refs.tsv"))?;
@@ -430,7 +547,8 @@ fn main() -> Result<()> {
     memory(14)?;
     let started = Instant::now();
     Python::attach(|py| -> Result<()> {
-        let mut engine = guarded(|| Engine::load(py, &root)).inspect_err(|e| e.print(py))?;
+        let mut engine =
+            guarded(|| Engine::load(py, &root, Variant::default())).inspect_err(|e| e.print(py))?;
         println!("Loaded in {:.3}s", started.elapsed().as_secs_f64());
         let mut log = OpenOptions::new()
             .create(true)

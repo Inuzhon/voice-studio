@@ -2,6 +2,48 @@
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path, process::Command};
 
+/// Persist the variant in the job's engine name. Old jobs keep their CPU route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variant {
+    Small,
+    Large,
+    SmallCuda,
+    LargeCuda,
+}
+
+impl Variant {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Large, Self::SmallCuda, Self::LargeCuda];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "Qwen3-TTS",
+            Self::Large => "Qwen3-TTS 1.7B · CPU",
+            Self::SmallCuda => "Qwen3-TTS 0.6B · CUDA",
+            Self::LargeCuda => "Qwen3-TTS 1.7B · CUDA",
+        }
+    }
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Small => "--single",
+            Self::Large => "--single-17",
+            Self::SmallCuda => "--single-cuda",
+            Self::LargeCuda => "--single-17-cuda",
+        }
+    }
+    fn cuda(self) -> bool {
+        matches!(self, Self::SmallCuda | Self::LargeCuda)
+    }
+    fn large(self) -> bool {
+        matches!(self, Self::Large | Self::LargeCuda)
+    }
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.name() == name)
+    }
+}
+
+pub fn is_qwen(name: &str) -> bool {
+    Variant::parse(name).is_some()
+}
+
 #[cfg(windows)]
 pub fn available() -> Result<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -33,6 +75,9 @@ fn worker_at(dir: &Path, single: bool, exe: Option<&Path>) -> std::path::PathBuf
         .unwrap_or_else(|| dir.join(target).join("release/qwen-batch.exe"))
 }
 pub fn generator(root: &Path, single: bool) -> Result<Command> {
+    command(root, single, false)
+}
+fn command(root: &Path, single: bool, cuda: bool) -> Result<Command> {
     let dir = root.join("qwen");
     let venv = dir.join("runtime");
     let cfg = fs::read_to_string(venv.join("pyvenv.cfg"))?;
@@ -45,7 +90,18 @@ pub fn generator(root: &Path, single: bool) -> Result<Command> {
             .into_iter()
             .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
     )?;
+    let packages = venv.join("Lib/site-packages");
+    let modules = if cuda {
+        env::join_paths([dir.join("cuda"), packages])?
+    } else {
+        packages.into_os_string()
+    };
     let mut cmd = Command::new(worker(&dir, single));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     cmd.arg(root)
         .env("HF_HOME", dir.join("hf"))
         .env("HF_HUB_OFFLINE", "1")
@@ -56,7 +112,7 @@ pub fn generator(root: &Path, single: bool) -> Result<Command> {
         .env("TOKENIZERS_PARALLELISM", "false")
         .env("OPENBLAS_NUM_THREADS", "1")
         .env("PYTHONHOME", home)
-        .env("PYTHONPATH", venv.join("Lib/site-packages"))
+        .env("PYTHONPATH", modules)
         .env("VIRTUAL_ENV", venv)
         .env("PATH", path)
         .env("PYTHONNOUSERSITE", "1")
@@ -66,43 +122,87 @@ pub fn generator(root: &Path, single: bool) -> Result<Command> {
     Ok(cmd)
 }
 
-pub fn status(root: &Path) -> &'static str {
+pub fn status(root: &Path, mode: Variant) -> String {
     let q = root.join("qwen");
-    if worker(&q, true).is_file()
-        && [
-            "weights/model.safetensors",
-            "weights/speech_tokenizer/model.safetensors",
-            "runtime/pyvenv.cfg",
+    let (folder, size, ram) = if mode.large() {
+        ("weights-1.7b", 3_857_413_744, 18)
+    } else {
+        ("weights", 1_829_344_272, 14)
+    };
+    let weights = q.join(folder);
+    if !worker(&q, true).is_file() {
+        return "Нужен модуль qwen-batch".into();
+    }
+    if !q.join("runtime/pyvenv.cfg").is_file()
+        || !q
+            .join("runtime/Lib/site-packages/qwen_tts/__init__.py")
+            .is_file()
+    {
+        return "Установи окружение Qwen3-TTS".into();
+    }
+    if ![
+        ("model.safetensors", size),
+        ("speech_tokenizer/model.safetensors", 682_293_092),
+    ]
+    .iter()
+    .all(|(p, bytes)| weights.join(p).metadata().is_ok_and(|m| m.len() == *bytes))
+        || ![
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "preprocessor_config.json",
+            "tokenizer_config.json",
+            "vocab.json",
+            "speech_tokenizer/config.json",
+            "speech_tokenizer/configuration.json",
+            "speech_tokenizer/preprocessor_config.json",
         ]
         .iter()
-        .all(|p| q.join(p).is_file())
+        .all(|p| weights.join(p).is_file())
     {
-        match available() {
-            Ok(n) if n > 14u64 << 30 => "OK · Qwen3-TTS 0.6B · CPU",
-            Ok(_) => {
-                "Qwen3-TTS ждёт 14 ГиБ доступной памяти. После освобождения памяти статус обновится автоматически."
-            }
-            Err(_) => "Не удалось проверить доступную память Windows",
-        }
-    } else {
-        "Установи Qwen3-TTS"
+        return "Скачай файлы модели в разделе «Локальные модели»".into();
     }
+    if mode.cuda() && !cuda_installed(root) {
+        return "Нужно окружение PyTorch с CUDA. Можно выбрать CPU.".into();
+    }
+    match available() {
+        Ok(n) if n > (ram as u64) << 30 => match mode {
+            Variant::Small => "OK · Qwen3-TTS 0.6B · CPU".into(),
+            Variant::Large => "OK · Qwen3-TTS 1.7B · CPU".into(),
+            Variant::SmallCuda => "OK · перед записью нужно 4 ГиБ свободной видеопамяти".into(),
+            Variant::LargeCuda => "OK · перед записью нужно 6 ГиБ свободной видеопамяти".into(),
+        },
+        Ok(_) => format!("Qwen3-TTS ждёт {ram} ГиБ свободной оперативной памяти"),
+        Err(_) => "Не удалось проверить доступную память Windows".into(),
+    }
+}
+pub fn cuda_installed(root: &Path) -> bool {
+    [
+        "torch/lib/torch_cuda.dll",
+        "torch/__init__.py",
+        "torchaudio/__init__.py",
+    ]
+    .iter()
+    .all(|file| root.join("qwen/cuda").join(file).is_file())
 }
 
 pub fn synth(root: &Path, text: &str, reference: &Path, out: &Path) -> Result<()> {
+    render(root, Variant::Small, text, reference, out)
+}
+pub fn render(root: &Path, mode: Variant, text: &str, reference: &Path, out: &Path) -> Result<()> {
     use std::{io::Write, process::Stdio};
-    let readiness = status(root);
+    let readiness = status(root, mode);
     ensure!(readiness.starts_with("OK"), "{readiness}");
     ensure!(
         !text.trim().is_empty() && text.len() <= 8192,
         "Проверь длину текста"
     );
-    let mut child = generator(root, true)?
-        .arg("--single")
+    let mut child = command(root, true, mode.cuda())?
+        .arg(mode.flag())
         .arg(reference)
         .arg(out)
         .arg(rand::random::<u32>().to_string())
-        .env("CUDA_VISIBLE_DEVICES", "-1")
+        .env("CUDA_VISIBLE_DEVICES", if mode.cuda() { "0" } else { "-1" })
         .env("OMP_NUM_THREADS", "4")
         .env("MKL_NUM_THREADS", "4")
         .stdin(Stdio::piped())
@@ -127,6 +227,33 @@ pub fn synth(root: &Path, text: &str, reference: &Path, out: &Path) -> Result<()
     }
     written?;
     ensure!(out.is_file(), "Нет WAV после синтеза");
+    Ok(())
+}
+
+#[test]
+#[ignore = "Needs QWEN_STUDIO_ROOT, QWEN_ENGINE, QWEN_REFERENCE, QWEN_TEXT and a new QWEN_OUTPUT path"]
+fn render_selected_voice() -> Result<()> {
+    let root = std::path::PathBuf::from(env::var("QWEN_STUDIO_ROOT")?);
+    let name = env::var("QWEN_ENGINE")?;
+    let reference = std::path::PathBuf::from(env::var("QWEN_REFERENCE")?);
+    let out = std::path::PathBuf::from(env::var("QWEN_OUTPUT")?);
+    ensure!(is_qwen(&name) && !out.try_exists()?);
+    let start = std::time::Instant::now();
+    crate::synth(
+        &root,
+        &name,
+        &env::var("QWEN_TEXT")?,
+        "",
+        Some(&reference),
+        &out,
+    )?;
+    let reader = hound::WavReader::open(out)?;
+    ensure!(reader.spec().sample_rate == 24000 && reader.duration() > 0);
+    eprintln!(
+        "{name} · {:.2} s audio in {:.2} s",
+        reader.duration() as f64 / 24000.,
+        start.elapsed().as_secs_f64()
+    );
     Ok(())
 }
 
