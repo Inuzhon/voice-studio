@@ -128,7 +128,17 @@ export interface Entry {
   published?: string | null
   hidden?: boolean
 }
+export interface Speaker {
+  name: string
+  source: 'assigned' | 'profile' | 'guess' | 'uncertain'
+  reference: boolean
+  percent: number | null
+  margin: number | null
+  active_ms: number | null
+}
+export type Roster = Record<string, { assigned: number; examples: number; guessed: number }>
 export interface ListItem {
+  speaker?: Speaker | null
   row: Line
   draft: Draft | null
   ready: boolean

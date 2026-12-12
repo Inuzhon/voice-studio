@@ -1,5 +1,8 @@
 import type { Change, Draft, Entry, Info, Job, Line, ListItem, Settings, Take } from '@/shared/types'
 export interface Filters {
+  voice: string
+  voiceKind: string
+  undubbed: boolean
   order: string
   chapter: string
   group: string
@@ -9,6 +12,7 @@ export interface Filters {
   query: string
 }
 export interface Studio {
+  voices: import('@/shared/types').Roster
   info: Info | null
   row: Line | null
   entry: Entry | null

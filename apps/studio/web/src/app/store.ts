@@ -40,6 +40,7 @@ export const useStudio = create<Studio>((set, get) => {
     info: null,
     jobs: [],
     rows: [],
+    voices: {},
     filters: readPreference(),
     total: 0,
     offset: 0,

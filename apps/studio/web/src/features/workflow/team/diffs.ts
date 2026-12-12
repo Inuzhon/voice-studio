@@ -23,6 +23,7 @@ export const labels: Record<string, string> = {
   trashTake: 'Дубль в корзине',
   restoreTake: 'Дубль восстановлен',
   hide: 'Скрытие реплики',
+  voiceReference: 'Эталон голоса',
 }
 
 const fields: Record<keyof Draft, string> = {

@@ -7,6 +7,7 @@ import { Queue } from './queue/Queue'
 import { Build } from './build/Build'
 import { Comparison } from './comparison/Comparison'
 import { Matches } from './matches/Matches'
+import { Gallery } from './Gallery'
 import './workflow.css'
 
 export function WorkflowDialogs() {
@@ -17,6 +18,7 @@ export function WorkflowDialogs() {
   if (!info || !dialog) return null
   const owner = info.team.me.role === 'owner'
   const view = {
+    gallery: ['Галерея голосов', <Gallery />],
     team: ['Команда', <Team />],
     discussion: ['Обсуждение', <Team discussion />],
     jobs: ['Очередь студии', <Queue />],
@@ -32,7 +34,7 @@ export function WorkflowDialogs() {
     <Modal
       title={title}
       onClose={() => setDialog(null)}
-      wide={dialog === 'comparison' || dialog === 'matches'}
+      wide={dialog === 'comparison' || dialog === 'matches' || dialog === 'gallery'}
     >
       <div className="wf" key={dialog}>
         {content}

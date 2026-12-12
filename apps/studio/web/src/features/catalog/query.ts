@@ -7,6 +7,9 @@ export const clean = (text: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 export const defaults: Filters = {
+  voice: '',
+  voiceKind: '',
+  undubbed: false,
   chapter: '',
   group: '',
   order: 'story',
@@ -33,7 +36,12 @@ type Selection = {
   revision: string
   published?: string | null
 }
-type Page = { rows: ListItem[]; count: number; offset: number }
+type Page = {
+  rows: ListItem[]
+  count: number
+  offset: number
+  voices?: import('@/shared/types').Roster
+}
 export function catalog(set: SetState, get: GetState) {
   let searchTicket = 0,
     selectionTicket = 0
@@ -92,7 +100,7 @@ export function catalog(set: SetState, get: GetState) {
       if (ticket !== searchTicket) return
       if (!data.rows.length && offset > 0 && data.count)
         return await search({}, Math.floor((data.count - 1) / 70) * 70)
-      set({ rows: data.rows, offset: data.offset, total: data.count })
+      set({ rows: data.rows, offset: data.offset, total: data.count, voices: data.voices ?? {} })
       const { group, chapter, order, direct } = filters
       localStorage.setItem('voiceStory', JSON.stringify({ group, chapter, order, direct }))
       if (focus && data.rows.length) {

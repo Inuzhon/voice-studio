@@ -22,6 +22,7 @@ import './library.css'
 const filters = {
   single: 'Со звуком',
   published: 'В игре',
+  unpublished: 'Без подмены в игре',
   star: 'Избранное',
   takes: 'Есть дубли',
   ready: 'Приняты',
@@ -33,9 +34,12 @@ const filters = {
   trash: 'Удалённые дубли',
 }
 const number = (n: number) => n.toLocaleString('ru-RU')
+const excludesUndubbed = (value: string) =>
+  ['takes', 'published', 'ready', 'ambiguous', 'missing'].includes(value)
 
 export function Library({ onSelect }: { onSelect: () => void }) {
   const rows = useStudio((s) => s.rows)
+  const voices = useStudio((s) => s.voices)
   const f = useStudio((s) => s.filters)
   const offset = useStudio((s) => s.offset)
   const total = useStudio((s) => s.total)
@@ -60,7 +64,19 @@ export function Library({ onSelect }: { onSelect: () => void }) {
   }, [query, search, f.query])
   useEffect(() => {
     list.current?.scrollTo(0, 0)
-  }, [f.bank, f.chapter, f.direct, f.filter, f.group, f.order, f.query, offset])
+  }, [
+    f.bank,
+    f.chapter,
+    f.direct,
+    f.filter,
+    f.group,
+    f.order,
+    f.query,
+    f.voice,
+    f.voiceKind,
+    f.undubbed,
+    offset,
+  ])
   useEffect(() => {
     list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' })
   }, [row?.id, offset, loading])
@@ -135,7 +151,12 @@ export function Library({ onSelect }: { onSelect: () => void }) {
           <select
             aria-label="Статус реплики"
             value={f.filter}
-            onChange={(e) => change({ filter: e.target.value })}
+            onChange={(e) =>
+              change({
+                filter: e.target.value,
+                undubbed: f.undubbed && !excludesUndubbed(e.target.value),
+              })
+            }
           >
             {Object.entries(filters)
               .filter(
@@ -163,6 +184,55 @@ export function Library({ onSelect }: { onSelect: () => void }) {
             </option>
           ))}
         </select>
+        <div className="lib-pair">
+          <select
+            aria-label="Голос персонажа"
+            value={f.voice}
+            onChange={(e) => change({ voice: e.target.value, voiceKind: '' })}
+          >
+            <option value="">Все голоса</option>
+            {Object.keys(voices).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+            {f.voice && !Object.hasOwn(voices, f.voice) && <option>{f.voice}</option>}
+          </select>
+          <button className="btn" onClick={() => setDialog('gallery')}>
+            Галерея голосов
+          </button>
+        </div>
+        <label className="row" title="Одиночные реплики без записанных дублей и подмены в игре">
+          <input
+            type="checkbox"
+            checked={f.undubbed}
+            onChange={(e) =>
+              change({
+                undubbed: e.target.checked,
+                filter: e.target.checked && excludesUndubbed(f.filter) ? 'single' : f.filter,
+              })
+            }
+          />
+          Только без дубляжа
+        </label>
+        {(more || f.voiceKind || f.voice) && (
+          <select
+            aria-label="Источник привязки голоса"
+            value={f.voiceKind}
+            onChange={(e) =>
+              change({
+                voiceKind: e.target.value,
+                ...(['unknown', 'unseen', 'uncertain'].includes(e.target.value) ? { voice: '' } : {}),
+              })
+            }
+          >
+            <option value="">Все привязки</option>
+            <option value="assigned">Назначено вручную</option>
+            <option value="reference">Эталонные фразы</option>
+            <option value="guess">Предположения модели</option>
+            <option value="unknown">Без персонажа</option>
+            <option value="uncertain">Нет уверенного совпадения</option>
+            <option value="unseen">Ещё не проверены</option>
+          </select>
+        )}
         {more && (
           <>
             <select
@@ -300,6 +370,7 @@ const LibraryRow = memo(function LibraryRow({
         <span className="mono">{String(index).padStart(3, '0')}</span>
         <span className="lib-name">
           {draft?.actor ||
+            (item.speaker?.name && (item.speaker.source === 'guess' ? '≈ ' : '') + item.speaker.name) ||
             row.hint ||
             (place
               ? (place.inferred ? '≈ ' : '') + 'Гл. ' + place.chapter + ' · ' + place.scene
@@ -307,6 +378,11 @@ const LibraryRow = memo(function LibraryRow({
         </span>
         {draft?.star && <Star size={12} fill="currentColor" className="warn" />}
         {hidden && <EyeOff size={13} aria-label="Скрыта" />}
+        {item.speaker?.reference && (
+          <span className="good" title="Эталон голоса">
+            ◆
+          </span>
+        )}
         {published && <Gamepad2 className="good" size={14} aria-label="В игре" />}
         {ready ? (
           <Check className="good" size={14} aria-label="Принят" />
