@@ -568,7 +568,7 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                 .and_then(|b| b.get(&r.id))
                 .and_then(|take| take.as_deref())
                 == previous
-                || published_solo(st)?
+                || library::published_solo(st)?
                     .get(&r.id)
                     .is_some_and(|v| v["live"].as_str() == previous)
         } else {

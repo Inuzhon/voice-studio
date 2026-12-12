@@ -131,7 +131,7 @@ pub fn run(st: &Studio, mode: &str, activate: bool) -> Result<()> {
         .map(|r| (r.id.clone(), r))
         .collect::<BTreeMap<_, _>>();
     let mut list = choose(&folder)?;
-    let solo = opening::published_solo(st)?;
+    let solo = library::published_solo(st)?;
     let mut ids = HashSet::new();
     let mut samples = 0u64;
     for item in &mut list {
@@ -230,7 +230,7 @@ pub fn report(st: &Studio) -> Result<Value> {
         .into_iter()
         .filter_map(|r| Some((r.id, r.take?)))
         .collect::<BTreeMap<_, _>>();
-    let solo = opening::published_solo(st)?;
+    let solo = library::published_solo(st)?;
     for row in &mut list {
         let id = arg(row, "id")?;
         if let Some(edition) = solo.get(id)

@@ -6,7 +6,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Weak};
 
 #[derive(Default, Serialize)]
-pub(crate) struct Session {
+pub struct Session {
     connected: bool,
     pid: u32,
     at_ms: u64,
@@ -63,7 +63,7 @@ impl Session {
     }
 }
 
-fn accept(client: TcpStream, token: &str, st: &Weak<Studio>) -> Result<()> {
+fn accept(client: TcpStream, token: &str, st: &Weak<impl Host>) -> Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(1)))?;
     client.set_write_timeout(Some(Duration::from_secs(1)))?;
     let mut reader = BufReader::new(client);
@@ -75,14 +75,19 @@ fn accept(client: TcpStream, token: &str, st: &Weak<Studio>) -> Result<()> {
         .and_then(|p| p.parse::<u32>().ok())
         .filter(|p| *p > 0)
         .context("Неверная сессия")?;
-    reader.get_mut().write_all(b"OK\n")?;
     reader.get_mut().set_read_timeout(None)?;
-    if let Some(st) = st.upgrade() {
-        *st.session.lock().unwrap() = Session {
+    {
+        let host = st.upgrade().context("Студия завершила работу")?;
+        *host.session().lock().unwrap() = Session {
             connected: true,
             pid,
             ..Default::default()
         };
+        // A client may send its last event and disconnect immediately after OK.
+        if let Err(e) = reader.get_mut().write_all(b"OK\n") {
+            host.session().lock().unwrap().connected = false;
+            return Err(e.into());
+        }
     }
     loop {
         data.clear();
@@ -91,27 +96,27 @@ fn accept(client: TcpStream, token: &str, st: &Weak<Studio>) -> Result<()> {
             break;
         };
         let Some(st) = st.upgrade() else { break };
-        if n == 0 || !data.ends_with('\n') || st.session.lock().unwrap().receive(&data).is_err() {
+        if n == 0 || !data.ends_with('\n') || st.session().lock().unwrap().receive(&data).is_err() {
             break;
         }
     }
     if let Some(st) = st.upgrade() {
-        st.session.lock().unwrap().connected = false;
+        st.session().lock().unwrap().connected = false;
     }
     Ok(())
 }
 
-pub(crate) struct Endpoint(PathBuf);
+pub struct Endpoint(PathBuf);
 impl Drop for Endpoint {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
 }
 
-pub(crate) fn start(st: &Arc<Studio>) -> Result<Endpoint> {
+pub fn start(st: &Arc<impl Host>) -> Result<Endpoint> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
-    let token = crate::studio::id();
-    let path = st.config.root.join("live/studio.sync");
+    let token = format!("{:032x}", rand::random::<u128>());
+    let path = st.root().join("live/studio.sync");
     let payload = serde_json::to_vec(&json!({"port":listener.local_addr()?.port(),"token":token}))?;
     let weak = Arc::downgrade(st);
     std::thread::Builder::new()

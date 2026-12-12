@@ -3,19 +3,6 @@ use super::*;
 use crate::{cloud, emotion};
 mod script;
 
-pub(super) fn published_solo(st: &Studio) -> Result<BTreeMap<String, Value>> {
-    let dir = st.config.root.join("opening");
-    let table = dir.join("published.json");
-    if !table.is_file() {
-        return Ok(BTreeMap::new());
-    }
-    let digest = blake3::hash(&bounded(&table, TABLE_BYTES)?);
-    let path = dir.join(format!("solo-{digest}.json"));
-    if !path.is_file() {
-        return Ok(BTreeMap::new());
-    }
-    Ok(serde_json::from_slice(&bounded(&path, 16 << 20)?)?)
-}
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct Cue {
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -668,6 +668,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "voice-live"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "hound",
+ "rand",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "voice-core",
+ "voice-project",
+]
+
+[[package]]
 name = "voice-mods"
 version = "0.2.0"
 dependencies = [
@@ -746,6 +762,7 @@ dependencies = [
  "tiny_http",
  "voice-analysis",
  "voice-core",
+ "voice-live",
  "voice-project",
  "voice-providers",
  "voice-speech",

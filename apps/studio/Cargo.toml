@@ -10,6 +10,7 @@ voice-speech.workspace = true
 voice-analysis.workspace = true
 voice-project.workspace = true
 voice-providers.workspace = true
+voice-live.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

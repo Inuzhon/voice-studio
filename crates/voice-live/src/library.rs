@@ -1,14 +1,12 @@
 //! The in-game table is independent of pack approvals. Bring published
 //! standalone audio into the editor without re-synthesising it or restoring trash.
 use super::*;
-use crate::{
-    audio,
-    catalog::{Draft, Take},
-};
 use std::time::{SystemTime, UNIX_EPOCH};
+use voice_core::audio;
+use voice_project::catalog::Take;
 
 #[derive(Default)]
-pub(crate) struct Library {
+pub struct Library {
     pub lines: BTreeMap<String, String>,
     scenes: Vec<Value>,
     errors: usize,
@@ -22,13 +20,18 @@ impl Library {
     }
 }
 
-fn copy_take(st: &Studio, route: &Route, hash: &str, metadata: Option<&Value>) -> Result<String> {
+fn copy_take(
+    st: &impl Host,
+    route: &Route,
+    hash: &str,
+    metadata: Option<&Value>,
+) -> Result<String> {
     let id = &route.id;
-    let row = st.catalog.get(id)?;
+    let row = st.catalog().get(id)?;
     ensure!(row.samples == route.samples && hex(hash, 64));
     let take_id = hash[..32].to_owned();
     let previous = st
-        .project
+        .project()
         .lock()
         .unwrap()
         .get(id)
@@ -46,11 +49,7 @@ fn copy_take(st: &Studio, route: &Route, hash: &str, metadata: Option<&Value>) -
             return Ok(t.id.clone());
         }
     }
-    let source = st
-        .config
-        .root
-        .join("live/takes")
-        .join(format!("{hash}.wav"));
+    let source = st.root().join("live/takes").join(format!("{hash}.wav"));
     let bytes = bounded(&source, MAX_SAMPLES as u64 * 2 + 44)?;
     ensure!(blake3::hash(&bytes).to_string() == hash);
     let pcm = audio::read(&source)?;
@@ -113,11 +112,11 @@ fn copy_take(st: &Studio, route: &Route, hash: &str, metadata: Option<&Value>) -
     Ok(take_id)
 }
 
-fn load(st: &Studio) -> Result<Library> {
-    let dir = &st.config.root;
+fn load(st: &impl Host) -> Result<Library> {
+    let dir = st.root();
     let (book, _) = Table::load(&dir.join("live"))?;
     let mut library = Library::default();
-    let mut meta = opening::published_solo(st).unwrap_or_default();
+    let mut meta = published_solo(st).unwrap_or_default();
     if let Ok(data) = bounded(&dir.join("prologue/pilot.json"), TABLE_BYTES)
         && let Ok(items) = serde_json::from_slice::<Vec<Value>>(&data)
     {
@@ -173,11 +172,11 @@ fn load(st: &Studio) -> Result<Library> {
     Ok(library)
 }
 
-pub(crate) fn clip(st: &Studio, id: &str) -> Result<Vec<u8>> {
+pub fn clip(st: &impl Host, id: &str) -> Result<Vec<u8>> {
     ensure!(
         hex(id, 24)
             && st
-                .library
+                .library()
                 .lock()
                 .unwrap()
                 .scenes
@@ -185,17 +184,13 @@ pub(crate) fn clip(st: &Studio, id: &str) -> Result<Vec<u8>> {
                 .any(|v| v["id"] == id)
     );
     bounded(
-        &st.config
-            .root
-            .join("opening/clips")
-            .join(format!("{id}.wav")),
+        &st.root().join("opening/clips").join(format!("{id}.wav")),
         4 << 20,
     )
 }
 
-fn stamp(st: &Studio) -> Option<SystemTime> {
-    st.config
-        .root
+fn stamp(st: &impl Host) -> Option<SystemTime> {
+    st.root()
         .join("live/current.json")
         .metadata()
         .ok()?
@@ -203,10 +198,10 @@ fn stamp(st: &Studio) -> Option<SystemTime> {
         .ok()
 }
 
-pub(crate) fn observe(st: &std::sync::Arc<Studio>) -> Result<()> {
-    let mut before = stamp(st);
+pub fn observe(st: &std::sync::Arc<impl Host>) -> Result<()> {
+    let mut before = stamp(st.as_ref());
     if before.is_some() {
-        refresh(st)
+        refresh(st.as_ref())
     }
     let weak = std::sync::Arc::downgrade(st);
     std::thread::Builder::new()
@@ -215,18 +210,31 @@ pub(crate) fn observe(st: &std::sync::Arc<Studio>) -> Result<()> {
             loop {
                 std::thread::sleep(Duration::from_secs(2));
                 let Some(st) = weak.upgrade() else { break };
-                let now = stamp(&st);
+                let now = stamp(st.as_ref());
                 if now != before {
-                    refresh(&st);
+                    refresh(st.as_ref());
                     before = now;
                 }
             }
         })?;
     Ok(())
 }
-pub(super) fn refresh(st: &Studio) {
+pub fn refresh(st: &impl Host) {
     match load(st) {
-        Ok(lib) => *st.library.lock().unwrap() = lib,
+        Ok(lib) => *st.library().lock().unwrap() = lib,
         Err(e) => eprintln!("Не удалось прочитать публикацию: {e}"),
     }
+}
+pub fn published_solo(st: &impl Host) -> Result<BTreeMap<String, Value>> {
+    let dir = st.root().join("opening");
+    let table = dir.join("published.json");
+    if !table.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    let digest = blake3::hash(&bounded(&table, TABLE_BYTES)?);
+    let path = dir.join(format!("solo-{digest}.json"));
+    if !path.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    Ok(serde_json::from_slice(&bounded(&path, 16 << 20)?)?)
 }
