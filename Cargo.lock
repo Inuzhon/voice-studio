@@ -668,6 +668,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "voice-engine"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "hound",
+ "rand",
+ "tempfile",
+ "voice-core",
+ "voice-providers",
+ "voice-speech",
+ "windows-sys",
+]
+
+[[package]]
 name = "voice-jobs"
 version = "0.2.0"
 dependencies = [
@@ -709,6 +723,24 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "voice-core",
+]
+
+[[package]]
+name = "voice-pipeline"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "fs2",
+ "rand",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "voice-analysis",
+ "voice-core",
+ "voice-engine",
+ "voice-project",
+ "voice-speech",
 ]
 
 [[package]]

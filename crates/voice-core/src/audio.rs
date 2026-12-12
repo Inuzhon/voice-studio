@@ -114,7 +114,7 @@ pub fn decode(file: &Path, out: &Path, filter: &str, format: &str) -> Result<Vec
     read(out)
 }
 
-#[derive(Deserialize, Clone, Copy, Debug)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug)]
 #[serde(default)]
 pub struct Settings {
     pub trim: bool,

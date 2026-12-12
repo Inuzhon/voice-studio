@@ -1,0 +1,21 @@
+[package]
+name = "voice-pipeline"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+voice-project.workspace = true
+voice-core.workspace = true
+voice-analysis.workspace = true
+voice-speech.workspace = true
+voice-engine.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+rand.workspace = true
+fs2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
