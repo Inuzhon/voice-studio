@@ -1,0 +1,19 @@
+[package]
+name = "qwen-batch"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+pyo3 = { version = "0.27", features = ["auto-initialize"] }
+hound = "3.5"
+blake3 = "1"
+fs2 = "0.4"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
+
+[profile.release]
+strip = true
