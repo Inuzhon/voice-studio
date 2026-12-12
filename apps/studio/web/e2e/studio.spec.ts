@@ -30,7 +30,7 @@ async function fixture(page: Page) {
         initial: '1',
         banks: ['intro'],
         packages: {},
-        models: { VoxCPM2: 'OK' },
+        models: { VoxCPM2: 'OK', 'Qwen3-TTS': 'OK', 'Qwen3-TTS 1.7B · CUDA': 'OK' },
         missingModels: 6,
         published: { lines: 1, scenes: 2, errors: 0 },
         providers: {},
@@ -96,6 +96,19 @@ async function fixture(page: Page) {
   })
   return drafts
 }
+test('Qwen сохраняет версию из настроек и переключается в записи', async ({ page }) => {
+  test.skip(live, 'Только изолированный каталог')
+  await fixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await page.getByLabel('Модель для локальной озвучки').selectOption('Qwen3-TTS 1.7B · CUDA')
+  await page.reload()
+  const engine = page.getByRole('combobox', { name: 'Синтез речи', exact: true })
+  await expect(engine).toHaveValue('Qwen3-TTS 1.7B · CUDA')
+  await engine.selectOption({ label: 'Qwen3-TTS 0.6B · CPU' })
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await expect(page.getByLabel('Модель для локальной озвучки')).toHaveValue('Qwen3-TTS')
+})
 test('предпросмотр главы сбрасывается при изменении лимита, запуск требует подтверждения', async ({
   page,
 }) => {

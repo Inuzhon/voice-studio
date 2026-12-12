@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { saveEngine, selectedEngine } from './local'
 import { api } from '@/shared/api'
 import { catalog, eleven, george, providers, type CloudChoice, type Model, type Voice } from './catalog'
 import type { Profile } from './profiles/types'
@@ -56,7 +57,7 @@ export function pinChoice(ref: string, choice: CloudChoice | null) {
 
 let latest = 0
 export const useGeneration = create<Session>((set, get) => ({
-  engine: 'VoxCPM2',
+  engine: selectedEngine(),
   cloud: null,
   models: catalog,
   names: { [george]: 'George' },
@@ -64,7 +65,10 @@ export const useGeneration = create<Session>((set, get) => ({
   samples: [],
   reference: '',
   emotion: { id: '', tag: '' },
-  setEngine: (engine) => set({ engine, cloud: null }),
+  setEngine: (engine) => {
+    saveEngine(engine)
+    set({ engine, cloud: null })
+  },
   setReference: (reference) => set({ reference }),
   setEmotion: (id, tag) => set({ emotion: { id, tag } }),
   setPreset(preset) {

@@ -3,6 +3,8 @@ import { api, message } from '@/shared/api'
 import { notice, useStudio } from '@/app/store'
 import type { Part, Span, Words } from './recipe'
 import { variantStyle, withContext } from './context'
+import { useGeneration } from '@/features/generation/store'
+import { isQwen, localName } from '@/features/generation/local'
 
 interface Props {
   id: string
@@ -18,7 +20,7 @@ interface Props {
 export function Insert({ id, base, selection, source, select, parts, setParts, prompt, words }: Props) {
   const models = useStudio((s) => s.info?.models)
   const takes = useStudio((s) => s.entry?.takes)
-  const [engine, setEngine] = useState('VoxCPM2')
+  const [engine, setEngine] = useState(() => useGeneration.getState().engine)
   const [reference, setReference] = useState('base')
   const [text, setText] = useState(prompt)
   useEffect(() => setText(prompt), [prompt])
@@ -107,8 +109,10 @@ export function Insert({ id, base, selection, source, select, parts, setParts, p
             value={engine}
             onChange={(e) => setEngine(e.target.value)}
           >
-            {['VoxCPM2', 'ZONOS3-Mini', 'Qwen3-TTS'].map((m) => (
-              <option key={m}>{m}</option>
+            {Object.keys(models ?? {}).map((m) => (
+              <option key={m} value={m}>
+                {localName(m)}
+              </option>
             ))}
           </select>
           <select
@@ -132,7 +136,7 @@ export function Insert({ id, base, selection, source, select, parts, setParts, p
             maxLength={500}
             onChange={(e) => setText(e.target.value)}
           />
-          {engine !== 'Qwen3-TTS' && (
+          {!isQwen(engine) && (
             <input
               aria-label="Подача вставки"
               value={style}

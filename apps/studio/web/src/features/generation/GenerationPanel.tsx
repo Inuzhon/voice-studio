@@ -16,6 +16,7 @@ import { ProviderFields } from './cloud/ProviderFields'
 import { profileTitle } from './profiles/types'
 import { AudioSettings } from './AudioSettings'
 import { recordOne } from './record'
+import { isQwen, localName } from './local'
 import './generation.css'
 
 const Models = lazy(() => import('./ModelsDialog').then((m) => ({ default: m.ModelsDialog })))
@@ -32,7 +33,7 @@ function Direction() {
   const field = engine === 'VoxCPM2' ? 'style' : 'zonos_style'
   const value = useStudio((s) => s.draft[field])
   const patch = useStudio((s) => s.patchDraft)
-  if (engine === 'Qwen3-TTS') return null
+  if (isQwen(engine)) return null
   return (
     <div className="gen-stack">
       <label>
@@ -149,7 +150,9 @@ export function GenerationPanel() {
           >
             <optgroup label="На компьютере">
               {Object.keys(info?.models ?? {}).map((id) => (
-                <option key={id}>{id}</option>
+                <option key={id} value={id}>
+                  {localName(id)}
+                </option>
               ))}
             </optgroup>
             {owner && (

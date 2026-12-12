@@ -7,6 +7,7 @@ import { asDraft, readyToRecord, submit } from './record'
 import { useGeneration } from './store'
 import { useTask } from './hooks'
 import { ChapterBatch } from './ChapterBatch'
+import { localName } from './local'
 
 const toggle = (current: string[], id: string) =>
   current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
@@ -56,6 +57,7 @@ export function BatchDialog({ close }: { close: () => void }) {
     busy ||
     !count ||
     count > 100 ||
+    (casting && engines.length > 3) ||
     !engines.length ||
     engines.some((e) => !options[e]?.startsWith('OK'))
   async function enqueue() {
@@ -95,15 +97,20 @@ export function BatchDialog({ close }: { close: () => void }) {
           {Object.entries(options).map(([m, status]) => (
             <button
               key={m}
-              disabled={!status.startsWith('OK') && !engines.includes(m)}
+              disabled={
+                (!status.startsWith('OK') || (casting && engines.length >= 3)) && !engines.includes(m)
+              }
               title={status}
               aria-pressed={engines.includes(m)}
               onClick={() => setEngines((current) => toggle(current, m))}
             >
-              {m}
+              {localName(m)}
             </button>
           ))}
         </div>
+        {casting && engines.length > 3 && (
+          <small className="warn">Для подбора оставь до трёх моделей.</small>
+        )}
         {remote ? (
           <section className="gen-card">
             <b>

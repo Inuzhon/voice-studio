@@ -4,6 +4,8 @@ import { useStudio, report } from './store'
 import { Brand } from './Header'
 import { FolderOpen, LogOut, Power } from 'lucide-react'
 import { Modal } from '@/shared/ui'
+import { useGeneration } from '@/features/generation/store'
+import { localName, isQwen } from '@/features/generation/local'
 
 export function Session({
   retry,
@@ -51,6 +53,7 @@ export function Preferences({ shutdown }: { shutdown: () => void }) {
   const info = useStudio((s) => s.info)
   const setDialog = useStudio((s) => s.setDialog)
   const save = useStudio((s) => s.save)
+  const { engine, setEngine, cloud } = useGeneration()
   if (!info) return null
   async function stop() {
     if (!confirm('Остановить студию для всех участников?')) return
@@ -68,11 +71,37 @@ export function Preferences({ shutdown }: { shutdown: () => void }) {
           {info.total.toLocaleString('ru-RU')} строк · {info.unique.toLocaleString('ru-RU')} со звуком ·{' '}
           {(info.free / 2 ** 30).toFixed(1)} ГиБ свободно
         </p>
-        <h3>Модели</h3>
+        <label className="field">
+          Модель для локальной озвучки
+          <select value={cloud ? '' : engine} onChange={(e) => setEngine(e.target.value)}>
+            {cloud && (
+              <option value="" disabled>
+                Сейчас выбран {cloud.provider}
+              </option>
+            )}
+            {Object.keys(info.models).map((id) => (
+              <option key={id} value={id}>
+                {localName(id)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <small className="muted">
+          Выбор сохранится в этом браузере для новых дублей. Задания в очереди сохранят свою модель.
+        </small>
+        {!cloud && isQwen(engine) && (
+          <small>
+            1.7B — старшая модель, 0.6B требует меньше памяти. CUDA занимает видеокарту, CPU оставляет
+            её свободной. Без образца используется оригинал реплики.
+          </small>
+        )}
+        <h3>Доступность моделей</h3>
         {Object.entries(info.models).map(([m, status]) => (
           <div key={m}>
-            <strong>{m}</strong>{' '}
-            <span className={status.startsWith('OK') ? 'good' : 'muted'}>{status}</span>
+            <strong>{localName(m)}</strong>{' '}
+            <span className={status.startsWith('OK') ? 'good' : 'muted'}>
+              {status.startsWith('OK') && isQwen(m) && !m.includes('CUDA') ? 'Готово' : status}
+            </span>
           </div>
         ))}
         {isLocal && (
