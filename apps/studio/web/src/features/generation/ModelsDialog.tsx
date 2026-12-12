@@ -103,11 +103,7 @@ export function ModelsDialog({ close }: { close: () => void }) {
               <b>{m.name}</b>
               {!m.needed && !m.runtime && <span className="good">Установлено</span>}
             </div>
-            {m.runtime && (
-              <small>
-                {m.runtime} · docs/{m.guide}.md
-              </small>
-            )}
+            {m.runtime && <small>{m.runtime}</small>}
             <div className="gen-inline">
               {m.needed ? (
                 <button className="btn" disabled={locked} onClick={() => start(m, 'install')}>

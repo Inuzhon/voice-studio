@@ -491,11 +491,7 @@ pub fn check_package() -> Result<()> {
         ensure!(dir.join(file).is_file(), "Нет {file}");
     }
     for m in MODELS {
-        ensure!(
-            m.files().count() > 0 && dir.join("docs").join(format!("{}.md", m.guide)).is_file(),
-            "Нет описания {}",
-            m.id
-        );
+        ensure!(m.files().count() > 0, "Нет файлов модели {}", m.id);
     }
     println!(
         "Voice Studio {} · Windows x64 · {} моделей",
