@@ -7,6 +7,7 @@ mod game;
 mod gta6rt;
 pub mod victory;
 mod vise;
+mod vodka;
 
 pub const ARCHIVES: [&str; 2] = ["audio.rpf", "pack/story000/story000.rpf"];
 
@@ -14,6 +15,7 @@ pub const ARCHIVES: [&str; 2] = ["audio.rpf", "pack/story000/story000.rpf"];
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     #[default]
+    Vodka,
     Victory,
     Overlay,
     Vise,
@@ -23,6 +25,7 @@ pub enum Format {
 impl Format {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Vodka => "VODKA",
             Self::Victory => "VIctory",
             Self::Overlay => "Mandy / Kuma",
             Self::Vise => "VISE VFS · пробный",
@@ -52,6 +55,7 @@ impl Format {
             "Нужен пустой каталог пакета"
         );
         let Layout { root, instructions } = match self {
+            Self::Vodka => return vodka::stage(stage, archive, leaf, digest, verified),
             Self::Victory => return victory::stage(stage, archive, leaf, digest, verified),
             Self::Overlay => gta6rt::LAYOUT,
             Self::Vise => vise::LAYOUT,

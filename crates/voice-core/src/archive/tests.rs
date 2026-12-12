@@ -30,14 +30,23 @@ fn vvp_round_trip_all_layouts_and_boundaries() -> Result<()> {
         let patch = root.path().join(format!("new-{i}.vvp"));
         portable::encode(&original, &dest, archive, &digest, &patch, &|_| {})?;
         ensure!(patch.metadata()?.len() < 10000, "Ожидался компактный пакет");
-        for (k, mode) in [Format::Victory, Format::Overlay, Format::Game, Format::Vise]
-            .into_iter()
-            .enumerate()
+        for (k, mode) in [
+            Format::Vodka,
+            Format::Victory,
+            Format::Overlay,
+            Format::Game,
+            Format::Vise,
+        ]
+        .into_iter()
+        .enumerate()
         {
             let work = root.path().join(format!("{i}{k}-12345678"));
             let out = portable::restore(&patch, &game, mode, &work, |_| {})?;
             let path = match mode {
-                Format::Victory => {
+                Format::Vodka | Format::Victory => {
+                    if mode == Format::Vodka {
+                        assert!(fs::read_to_string(out.join("README.txt"))?.contains("VODKA"));
+                    }
                     assert_eq!(
                         exports(root.path())
                             .get(&format!("{i}{k}-12345678"))
@@ -51,7 +60,10 @@ fn vvp_round_trip_all_layouts_and_boundaries() -> Result<()> {
                 _ => out.join("Game").join(archive),
             };
             assert_eq!(hash(&path)?, hash(&dest)?);
-            assert_eq!(out.join("model.json").exists(), mode == Format::Victory);
+            assert_eq!(
+                out.join("model.json").exists(),
+                matches!(mode, Format::Vodka | Format::Victory)
+            );
             assert!(portable::restore(&patch, &game, mode, &work, |_| {}).is_err());
         }
         assert_eq!(before, hash(&original)?);
@@ -229,7 +241,7 @@ fn local_archive_pass() -> Result<()> {
     let tools = Tools {
         cli: config("VS_TEST_CLI")?,
         game: config("VS_TEST_GAME")?,
-        victory: config("VS_TEST_VICTORY")?,
+        inspector: config("VS_TEST_VICTORY")?,
     };
     let root = config("VS_TEST_WORK")?;
     let data: Vec<(String, String, String, u32, PathBuf)> =

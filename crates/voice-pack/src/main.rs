@@ -19,19 +19,20 @@ fn run(args: &[String]) -> Result<()> {
         [] => (
             ask("Папка исходной игры")?,
             ask(
-                "Формат (victory / overlay для Mandy и Kuma / vise для VISE VFS / game для копии игры)",
+                "Формат (vodka / victory / overlay для Mandy и Kuma / vise для VISE VFS / game для копии игры)",
             )?,
             ask("Путь к новой папке результата")?,
         ),
         [game, kind, out] => (game.clone(), kind.clone(), out.clone()),
-        _ => bail!("voice-pack.exe <папка игры> <victory|overlay|vise|game> <новая папка>"),
+        _ => bail!("voice-pack.exe <папка игры> <vodka|victory|overlay|vise|game> <новая папка>"),
     };
     let format = match kind.as_str() {
+        "vodka" => Format::Vodka,
         "victory" => Format::Victory,
         "overlay" => Format::Overlay,
         "vise" => Format::Vise,
         "game" => Format::Game,
-        _ => bail!("Ожидается victory, overlay, vise или game"),
+        _ => bail!("Ожидается vodka, victory, overlay, vise или game"),
     };
     let file = std::env::current_exe()?.with_file_name("voice.vvp");
     let result = restore(
