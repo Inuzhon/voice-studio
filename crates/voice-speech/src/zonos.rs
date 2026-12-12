@@ -64,9 +64,7 @@ fn delivery(style: &str) -> Result<Delivery> {
             }
             _ => {
                 let Some((id, dose)) = part.split_once('=') else {
-                    bail!(
-                        "ZONOS3-Mini ждёт название эмоции или параметр вида emotions.happy=2."
-                    );
+                    bail!("ZONOS3-Mini ждёт название эмоции или параметр вида emotions.happy=2.");
                 };
                 if id == "seed" {
                     let seed = dose
