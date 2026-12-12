@@ -23,7 +23,7 @@
 | [voice-speech](../crates/voice-speech/src) | Общий клиент GigaAM, нормализация слов, запуск ZONOS3 |
 | [voice-mods](../mods/README.md) | Форматы установки для форков и исходники интеграции VIctory |
 | [voice-pack](../crates/voice-pack/src/main.rs) | Распаковка VVP на компьютере игрока |
-| [opus-index](../crates/opus-index/src/main.rs) | Индекс пакетов Opus и проверка декодирования |
+| [opus-index](../crates/opus-index/src/main.rs) | Индексы пакетов Opus, [распознавание пропусков](live.md) и проверка декодирования |
 | [panel](../crates/panel/src/main.rs) | Выборка голосов и подготовка набора для сравнения |
 | [zonos100](../crates/zonos100/src/main.rs) | Серии дублей ZONOS3 |
 | [gigaam-worker](../crates/gigaam-worker/src) | Распознавание речи и сравнение тембра через PyO3 |
