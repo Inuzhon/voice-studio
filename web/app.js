@@ -215,6 +215,8 @@ $('chips').onclick=e=>{if(e.target.tagName==='BUTTON'){$('style').value=e.target
 async function refreshInfo(){
   const heard=info?.story?.heard;
   info=await api('info');
+  $('modelLibrary').hidden=info.missingModels===undefined;
+  $('modelLibrary').textContent=info.missingModels?'Установить модели · доступно '+info.missingModels:'Локальные модели · проверить';
   if(heard!=null&&info.story.heard!==heard&&$('storyOrder').value==='heard')await search(false);
   $('panelBtn').hidden=!info.comparison;
   window.teamControls?.();
@@ -730,4 +732,43 @@ $('matchBtn').onclick=async()=>{
     const url=URL.createObjectURL(new Blob(['\uFEFF',data.join('\r\n')],{type:'text/csv;charset=utf-8'}));
     download(url,'voice-studio.csv');setTimeout(()=>URL.revokeObjectURL(url),2000);
   };
+};
+// Downloads stay independent of the dialog lifetime. Only the local owner gets this control.
+let modelView=0;
+$('modelLibrary').onclick=async()=>{
+  const token=++modelView;
+  modal('models','Локальные модели','<p>Проверяем файлы на диске…</p>');
+  const active=()=>token===modelView&&modalMode==='models'&&$('modal').open;
+  const size=n=>n>=1073741824?(n/1073741824).toFixed(2)+' ГиБ':(n/1048576).toFixed(1)+' МиБ';
+  async function show(request={}){
+    const data=await api('models',request);
+    if(!active())return;
+    const job=data.job,busy=job?.active;
+    const button=(action,m,label)=>'<button data-op="'+action+'" data-model="'+esc(m.id)+'" '+(busy?'disabled':'')+'>'+label+'</button>';
+    const progress=job?'<div class="modelJob"><b>'+esc(data.items.find(m=>m.id===job.id)?.name||'')+'</b><p class="'+(job.error?'warn':'note')+'">'+esc(job.message)+'</p>'+
+      (busy&&job.total?'<progress max="'+job.total+'" value="'+job.done+'"></progress><small>'+size(job.done)+' из '+size(job.total)+'</small>':'')+'</div>':'';
+    const cards=data.items.map(m=>{
+      const ready=!m.needed&&!m.runtime;
+      return '<section class="modelCard"><div class="heading"><b>'+esc(m.name)+'</b><small class="'+(ready?'good':'muted')+'">'+(ready?'Установлено':m.needed?size(m.needed):'Веса на диске')+'</small></div>'+
+        (m.runtime?'<p class="note">'+esc(m.runtime)+' · docs/'+esc(m.guide)+'.md</p>':'')+
+        '<div class="modelButtons">'+(m.needed?button('install',m,'Скачать · '+size(m.needed)):button('verify',m,'Проверить SHA-256'))+
+        (m.canSetup?button('runtime',m,'Установить окружение'):'')+'</div></section>';
+    });
+    const panel=$('modalBody');
+    const scroll=$('modal').scrollTop;
+    panel.innerHTML='<p class="note">Свободно '+size(data.free)+'. Загружай только нужные модели. Размеры указаны без окружений. Для облачной записи локальный синтез необязателен.</p>'+progress+cards.join('')+
+      '<p class="note">Для работы со звуком нужен FFmpeg. Окружения Python устанавливаются через uv. Скачивание продолжится, если закрыть это окно и оставить студию запущенной.</p>';
+    $('modal').scrollTop=scroll;
+    for(const btn of panel.querySelectorAll('[data-model]'))btn.onclick=async()=>{
+      const action=btn.dataset.op,m=data.items.find(x=>x.id===btn.dataset.model);
+      if(action==='install'&&!confirm(m.name+' · '+size(m.needed)+'\n\nИсточник: '+m.source+'\n\nСкачать недостающие файлы и проверить SHA-256?'))return;
+      if(action==='runtime'&&!confirm(m.name+'\n\nЧерез uv будут установлены Python 3.12, PyTorch для CPU и пакеты из PyPI, PyTorch и GitHub. Нужно от 6 ГиБ свободного места. Продолжить?'))return;
+      panel.querySelectorAll('button').forEach(el=>el.disabled=true);
+      try{await show({action,id:m.id,confirmed:true})}
+      catch(e){notice(e.message,true);if(active())await show()}
+    };
+    if(busy)setTimeout(()=>{if(active())show().catch(e=>notice(e.message,true))},900);
+    else await refreshInfo();
+  }
+  await show();
 };

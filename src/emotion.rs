@@ -23,7 +23,10 @@ impl Drop for Worker {
 }
 impl Worker {
     fn start(dir: &Path) -> Result<Self> {
-        let mut cmd = Command::new(dir.join("bin/Emotion.exe"));
+        let mut cmd = Command::new(
+            crate::models::bundled("emotion/Emotion.exe")
+                .unwrap_or_else(|| dir.join("bin/Emotion.exe")),
+        );
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

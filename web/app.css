@@ -171,3 +171,4 @@ progress{display:block;width:100%;height:8px;accent-color:var(--mint);margin:5px
 @media(max-width:1050px){header .project{display:none}.tools{gap:5px}}
 @media(max-width:420px){.tools button{padding:4px;font-size:11px}#running,.matchRow>small{display:none}}
 .castCheck{margin-top:16px}.matchRow small{overflow:hidden;text-overflow:ellipsis}#castPanel{background:#121318;border-radius:8px;margin-top:8px;padding:4px 11px}#castPanel label{font-size:12px;color:var(--dim)}#castPanel input{margin-top:5px}
+.modelCard{padding:14px 0;border-top:1px solid #ffffff20}.modelCard .heading{gap:10px;flex-wrap:wrap}.modelCard .note,.modelJob p{margin:6px 0}.modelJob{background:#ffffff09;padding:12px;border-radius:10px;margin-bottom:12px}.modelJob progress{accent-color:#ffbf55;display:block;margin:6px 0;width:100%}.modelButtons{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}

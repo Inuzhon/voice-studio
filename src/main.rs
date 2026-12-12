@@ -10,6 +10,7 @@ mod editor_tests;
 mod emotion;
 mod leads;
 mod live;
+mod models;
 mod night;
 mod profiles;
 mod similarity;
@@ -57,6 +58,7 @@ fn api(
                 info["leads"] = json!(st.config.root.join("lead-cast/results.json").is_file());
                 info["pilot"] = json!(st.config.root.join("prologue/pilot.json").is_file());
                 info["providers"] = cloud::status();
+                info["missingModels"] = json!(models::missing(&st.config.root));
             }
             if !author.owner() {
                 info["root"] = Value::Null;
@@ -69,6 +71,7 @@ fn api(
         "provider" => cloud::manage(author, v),
         "actors" => cloud::actors::api(st, author, v, upload),
         "emotion" => emotion::inspect(st, id),
+        "models" if author.owner() => models::api(&st.config.root, v),
         "pilot" if author.owner() => live::pilot::report(st),
         "leadReport" => leads::results(st),
         "live" | "liveStatus" => live::api(st, author, v),
@@ -353,6 +356,7 @@ fn api(
             Ok(json!(true))
         }
         "stop" => {
+            ensure!(!models::busy(), "Дождись завершения загрузки модели");
             ensure!(
                 !st.jobs
                     .lock()
@@ -586,7 +590,30 @@ fn open(port: u16) -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            println!("voice-studio {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--check-package") => return models::check_package(),
+        _ => (),
+    }
+    if std::env::args().len() == 1
+        && let Some(dir) = std::env::current_exe()?.parent()
+        && dir.join(".env.example").is_file()
+        && !dir.join(".env").try_exists()?
+    {
+        let mut file = fs::File::create_new(dir.join(".env"))?;
+        std::io::copy(&mut fs::File::open(dir.join(".env.example"))?, &mut file)?;
+        drop(file);
+        println!("Заполни .env и запусти Voice Studio ещё раз.");
+        Command::new("notepad.exe").arg(dir.join(".env")).spawn()?;
+        return Ok(());
+    }
     let config = Config::load()?;
+    if std::env::args().nth(1).as_deref() == Some("--models") {
+        return models::cli(&config.root);
+    }
     if std::env::args().nth(1).as_deref() == Some("--prologue") {
         return emotion::run(Studio::new(config)?.as_ref());
     }

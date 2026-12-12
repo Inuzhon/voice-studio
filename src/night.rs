@@ -28,6 +28,11 @@ fn available() -> Result<u64> {
     anyhow::bail!("Требуется Windows")
 }
 
+pub fn worker(dir: &Path, single: bool) -> std::path::PathBuf {
+    let target = if single { "single-target" } else { "target" };
+    crate::models::bundled("qwen-batch.exe")
+        .unwrap_or_else(|| dir.join(target).join("release/qwen-batch.exe"))
+}
 fn generator(root: &Path, single: bool) -> Result<Command> {
     let dir = root.join("qwen");
     let venv = dir.join("runtime");
@@ -41,8 +46,7 @@ fn generator(root: &Path, single: bool) -> Result<Command> {
             .into_iter()
             .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
     )?;
-    let target = if single { "single-target" } else { "target" };
-    let mut cmd = Command::new(dir.join(target).join("release/qwen-batch.exe"));
+    let mut cmd = Command::new(worker(&dir, single));
     cmd.arg(root)
         .env("HF_HOME", dir.join("hf"))
         .env("HF_HUB_OFFLINE", "1")
@@ -144,14 +148,14 @@ pub fn run(root: &Path, dry: bool) -> Result<()> {
 
 pub fn status(root: &Path) -> &'static str {
     let q = root.join("qwen");
-    if [
-        "single-target/release/qwen-batch.exe",
-        "weights/model.safetensors",
-        "weights/speech_tokenizer/model.safetensors",
-        "runtime/pyvenv.cfg",
-    ]
-    .iter()
-    .all(|p| q.join(p).is_file())
+    if worker(&q, true).is_file()
+        && [
+            "weights/model.safetensors",
+            "weights/speech_tokenizer/model.safetensors",
+            "runtime/pyvenv.cfg",
+        ]
+        .iter()
+        .all(|p| q.join(p).is_file())
     {
         match available() {
             Ok(n) if n > 14u64 << 30 => "OK · Qwen3-TTS 0.6B · CPU",

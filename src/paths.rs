@@ -32,11 +32,14 @@ impl Paths {
         let exe = env::current_exe()?;
         let cwd = env::current_dir()?;
         let studio = exe
-            .ancestors()
-            .skip(1)
-            .chain(cwd.ancestors())
-            .find(|p| p.join("start.sh").is_file() && p.join("Cargo.toml").is_file())
-            .or_else(|| exe.parent().filter(|p| p.join(".env").is_file()))
+            .parent()
+            .filter(|dir| dir.join(".env.example").is_file() || dir.join(".env").is_file())
+            .or_else(|| {
+                exe.ancestors()
+                    .skip(1)
+                    .chain(cwd.ancestors())
+                    .find(|p| p.join("start.sh").is_file() && p.join("Cargo.toml").is_file())
+            })
             .context("Не найден каталог Voice Studio")?;
         Self::read(studio, |k| env::var_os(k).map(PathBuf::from))
     }

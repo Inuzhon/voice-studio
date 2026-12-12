@@ -31,9 +31,16 @@ pub(crate) fn words(text: &str) -> Vec<String> {
         .collect()
 }
 const EXE: &str = "gigaam-worker.exe";
+pub fn worker(root: &Path) -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| Some(p.parent()?.join("workers").join(EXE)))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| root.join(EXE))
+}
 const WEIGHTS: &str = "weights/v4_ctc.ckpt";
 pub fn installed(root: &Path) -> bool {
-    root.join(EXE).is_file()
+    worker(root).is_file()
         && root
             .join(WEIGHTS)
             .metadata()
@@ -64,7 +71,7 @@ impl Worker {
         paths.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
-        let mut cmd = Command::new(root.join(EXE));
+        let mut cmd = Command::new(worker(root));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
