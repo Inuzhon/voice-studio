@@ -63,6 +63,8 @@ jobs:
         run: |
           cargo test --workspace --locked
           if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked -p voice-providers -- --ignored local_fixture cost_header_separate_from_binary
+          if ($LASTEXITCODE) { exit 1 }
           cargo test --locked --bin voice-studio synthetic_audio_roundtrip -- --ignored
       - name: Build, unpack and check the Windows package
         run: dotnet run --file scripts/Release.cs --

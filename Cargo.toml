@@ -4,6 +4,7 @@ members = ["apps/studio", "crates/*", "mods"]
 # The Python workers require CPython headers. Ordinary Studio builds don't.
 default-members = [
     "apps/studio", "mods", "crates/voice-core", "crates/voice-speech",
+    "crates/voice-providers",
     "crates/voice-pack", "crates/opus-index", "crates/panel", "crates/zonos100",
 ]
 
@@ -16,6 +17,7 @@ publish = false
 voice-mods = { path = "mods" }
 voice-core = { path = "crates/voice-core" }
 voice-speech = { path = "crates/voice-speech" }
+voice-providers = { path = "crates/voice-providers" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

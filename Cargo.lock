@@ -672,6 +672,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "voice-providers"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "hound",
+ "rand",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tiny_http",
+ "windows-sys",
+]
+
+[[package]]
 name = "voice-speech"
 version = "0.2.0"
 dependencies = [
@@ -698,6 +713,7 @@ dependencies = [
  "tempfile",
  "tiny_http",
  "voice-core",
+ "voice-providers",
  "voice-speech",
  "windows-sys",
 ]

@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 voice-core.workspace = true
 voice-speech.workspace = true
+voice-providers.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,4 +21,4 @@ blake3.workspace = true
 regex.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Security_Credentials"] }
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }
