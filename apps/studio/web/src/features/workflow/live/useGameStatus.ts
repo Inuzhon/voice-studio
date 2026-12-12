@@ -12,7 +12,7 @@ function marker(events?: GameEvents) {
 }
 export function useGameStatus() {
   const connected = useGame((s) => Boolean(s.events?.session?.connected))
-  const misses = useGame((s) => s.events?.session?.misses ?? 0)
+  const misses = useGame((s) => s.events?.waiting ?? s.events?.session?.misses ?? 0)
   const hasMark = useGame((s) => Boolean(s.events?.marked) && marker(s.events) !== s.seen)
   return { connected, misses, hasMark }
 }

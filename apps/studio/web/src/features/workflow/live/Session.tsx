@@ -58,12 +58,17 @@ export function Session({
                   : 'Нет данных от игры'
                 : lines === 0
                   ? 'Не загружен'
-                  : coverage(lines, catalogLines)}
+                  : coverage(
+                      lines,
+                      disk && 'eligible' in disk && disk.covered === lines
+                        ? disk.eligible
+                        : catalogLines,
+                    )}
             </strong>
           </div>
           {lines != null && lines > 0 && (
             <small>
-              Покрытие по однозначным репликам каталога
+              Распознаваемые записи игры
               {s.global_pairs != null ? ' · пар пакетов ' + format(s.global_pairs) : ''}
             </small>
           )}

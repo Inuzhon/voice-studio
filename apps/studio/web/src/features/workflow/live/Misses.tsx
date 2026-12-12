@@ -1,16 +1,47 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, Play, Square, Check, Plus } from 'lucide-react'
+import { useSample } from '@/features/generation/hooks'
+import { useStudio, notice } from '@/app/store'
 import { api } from '@/shared/api'
 import { useQuery } from '../shared/useQuery'
 import { goToLine, timestamp, useTask } from '../shared/useTask'
 import type { GameEvents, MissLog } from './types'
 
+const groups: Record<string, string> = {
+  police: 'Вся полиция открытого мира',
+  patrol: 'Патрульные',
+  center: 'Диспетчерская',
+  heli: 'Вертолёт',
+  ped: 'Прохожие',
+  catalog: 'Основной каталог',
+  scene: 'Катсцены',
+  unknown: 'Вне каталога',
+}
+
 function key(pid: number, session: number | null | undefined) {
   return [pid, session ?? 0].join('/')
+}
+function voiceName(name?: string) {
+  const parts = name?.match(/^(\d+)_l_([fm])_/)
+  if (!parts) return name
+  const title =
+    name?.includes('_dispatch_') && !name.includes('_cop_')
+      ? 'Диспетчер'
+      : parts[2] === 'm'
+        ? 'Патрульный'
+        : 'Патрульная'
+  return title + ' № ' + Number(parts[1])
 }
 
 export function Misses({ eventKey, session }: { eventKey: string; session?: GameEvents['session'] }) {
   const { busy, run } = useTask()
+  const { play, playing, stop } = useSample()
+  const role = useStudio((s) => s.info?.team.me.role)
+  const ready = useStudio((s) => s.info?.recognition)
+  const jobs = useStudio((s) => s.jobs)
+  const [picked, setPicked] = useState(false)
+  const [group, setGroup] = useState('')
+  const [order, setOrder] = useState('frequency')
   const [unresolved, setUnresolved] = useState(true)
   const [selected, setSelected] = useState('')
   const [input, setInput] = useState('')
@@ -37,12 +68,15 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
         missing: true,
         ...(selection && { pid, session_ms }),
         unresolved,
+        order,
+        group,
+        picked,
         search,
         offset,
         limit: 50,
       })
       return response.missing
-    }, [unresolved, selection, search, offset]),
+    }, [unresolved, selection, search, offset, order, group, picked]),
   )
   const previous = useRef(eventKey)
   useEffect(() => {
@@ -55,6 +89,34 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
   const sessions = (log?.sessions ?? []).filter((s) => key(s.pid, s.session_ms) !== current)
   return (
     <>
+      <div className="wf-grid">
+        <select
+          aria-label="Порядок пропусков"
+          value={order}
+          onChange={(e) => {
+            setOrder(e.target.value)
+            setOffset(0)
+          }}
+        >
+          <option value="frequency">Сначала частые</option>
+          <option value="recent">Сначала недавние</option>
+        </select>
+        <select
+          aria-label="Источник реплики"
+          value={group}
+          onChange={(e) => {
+            setGroup(e.target.value)
+            setOffset(0)
+          }}
+        >
+          <option value="">Все источники</option>
+          {Object.entries(groups).map(([k, name]) => (
+            <option key={k} value={k}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="wf-grid">
         <select
           aria-label="Игровой сеанс"
@@ -96,11 +158,21 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
       <div className="wf-between">
         <small role="status">
           {log
-            ? 'Без подмены ' + log.remaining + ' из ' + log.unique + ' · воспроизведений ' + log.total
+            ? 'Разных пропусков ' + log.unique + ' · воспроизведений ' + log.total
             : error
               ? ''
               : 'Загружаем журнал…'}
         </small>
+        <button
+          className="btn"
+          aria-pressed={picked}
+          onClick={() => {
+            setOffset(0)
+            setPicked(!picked)
+          }}
+        >
+          Выбрано в озвучку · {log?.selected ?? '…'}
+        </button>
         <label className="wf-check">
           <input
             type="checkbox"
@@ -124,49 +196,131 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
       {log && (
         <>
           {log.skipped > 0 && <p className="warn">Повреждённых записей в журнале · {log.skipped}</p>}
+          {log.discovery && <p className="warn">{log.discovery}</p>}
           {log.sceneError && <p className="warn">Не удалось прочитать список катсцен.</p>}
           {!log.unique ? (
             <p>Пропусков пока нет. Сюда попадут распознанные реплики без подмены.</p>
           ) : unresolved && !log.remaining ? (
             <p>Для всех записанных пропусков подключены дубли.</p>
           ) : (
-            !log.matched && <p>По запросу ничего не найдено.</p>
+            !log.matched && (
+              <p>
+                {picked
+                  ? 'Здесь пока нет выбранных реплик. Сними фильтр и нажми «В озвучку» рядом с нужной фразой.'
+                  : 'По запросу ничего не найдено.'}
+              </p>
+            )
           )}
           <div className="wf-misses" key={log.offset}>
             {log.items.map((item) => {
-              const title =
-                item.source === 'opening'
-                  ? 'Катсцена'
-                  : item.source === 'unknown'
-                    ? 'Вне каталога'
-                    : 'Реплика'
+              const title = groups[item.group] || 'Реплика'
+              const ambient = item.label?.startsWith('AMBIENT_')
+              const decoding = jobs.some(
+                (j) =>
+                  j.line === item.id &&
+                  j.title.startsWith('GigaAM') &&
+                  ['waiting', 'running'].includes(j.state),
+              )
               const content = (
                 <>
                   <div className="wf-between">
                     <small>
-                      {title} · {timestamp(item.at_ms / 1000)} · × {item.count}
+                      <b className="miss-count">× {item.count}</b> {title} ·{' '}
+                      {timestamp(item.at_ms / 1000)}
                     </small>
                     {resolved.has(item.id) && <span className="good">Дубль подключён</span>}
                   </div>
-                  <span>{item.text || 'Русский текст отсутствует'}</span>
-                  <small className="mono">
-                    {item.label || item.id}
+                  <span>
+                    {item.text ||
+                      item.en ||
+                      (ambient ? 'Послушать и подготовить перевод' : 'Русский текст отсутствует')}
+                  </span>
+                  <small className="mono" title={item.label || item.id}>
+                    {ambient
+                      ? [voiceName(item.speaker), item.label?.split('_').at(-1)]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : item.label || item.id}
                     {item.source === 'catalog' && <ArrowUpRight size={13} />}
                   </small>
                 </>
               )
-              return item.source === 'catalog' ? (
-                <button
-                  className="wf-card"
-                  key={item.id}
-                  disabled={busy}
-                  onClick={() => run(() => goToLine(item.id))}
-                >
-                  {content}
-                </button>
-              ) : (
-                <article className="wf-card" key={item.id}>
-                  {content}
+              return (
+                <article className="wf-card miss-row" key={item.id}>
+                  {item.source === 'catalog' ? (
+                    <button
+                      className="miss-open"
+                      disabled={busy}
+                      onClick={() =>
+                        run(() => {
+                          stop()
+                          return goToLine(item.id)
+                        })
+                      }
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    content
+                  )}
+                  <div className="wf-actions">
+                    {(item.playable || item.source === 'opening') && (
+                      <button
+                        className="btn"
+                        aria-pressed={playing === item.id}
+                        onClick={() =>
+                          play(item.id, () =>
+                            item.source === 'opening'
+                              ? api<Blob>('sceneAudio', { id: item.id })
+                              : api<Blob>('audio', { id: item.id, take: '' }),
+                          )
+                        }
+                      >
+                        {playing === item.id ? <Square size={13} /> : <Play size={13} />}{' '}
+                        {playing === item.id
+                          ? 'Стоп'
+                          : item.source === 'opening'
+                            ? 'Катсцена'
+                            : 'Оригинал'}
+                      </button>
+                    )}
+                    {ambient &&
+                      !item.en &&
+                      !item.text &&
+                      ready &&
+                      (role === 'owner' || role === 'editor') && (
+                        <button
+                          className="btn"
+                          disabled={busy || decoding}
+                          onClick={() =>
+                            run(async () => {
+                              await api('originalSpeech', { id: item.id })
+                              notice('GigaAM · оригинал добавлен в очередь распознавания')
+                            })
+                          }
+                        >
+                          {decoding ? 'Распознаём…' : 'Распознать'}
+                        </button>
+                      )}
+                    {(role === 'owner' || role === 'editor') &&
+                      (!resolved.has(item.id) || item.pickedBy) && (
+                        <button
+                          className="btn"
+                          disabled={busy}
+                          aria-pressed={!!item.pickedBy}
+                          onClick={() =>
+                            run(async () => {
+                              await api('missPick', { id: item.id, picked: !item.pickedBy })
+                              reload()
+                            })
+                          }
+                        >
+                          {item.pickedBy ? <Check size={14} /> : <Plus size={14} />}{' '}
+                          {item.pickedBy ? 'Убрать из очереди' : 'В озвучку'}
+                        </button>
+                      )}
+                    {item.pickedBy && <small>Выбор · {item.pickedBy}</small>}
+                  </div>
                 </article>
               )
             })}

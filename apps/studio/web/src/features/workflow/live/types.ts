@@ -8,6 +8,8 @@ export interface GameEvent {
   text?: string
 }
 export interface GameEvents {
+  waiting?: number
+  publishedTotal?: number
   missingRevision?: string
   catalogLines?: number
   globalIndex?:
@@ -42,6 +44,8 @@ export interface LiveStatus extends GameEvents {
   selected: string | null
 }
 export interface MissLog {
+  selected: number
+  discovery?: string
   sessions: Array<{ pid: number; session_ms: number; total: number; at_ms: number }>
   offset: number
   limit: number
@@ -57,6 +61,11 @@ export interface MissLog {
     at_ms: number
     count: number
     source: 'catalog' | 'unknown' | 'opening'
+    group: string
+    pickedBy?: string | null
+    speaker?: string
+    en?: string
+    playable?: boolean
     label?: string
     text?: string
   }>

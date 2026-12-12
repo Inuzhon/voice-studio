@@ -81,30 +81,54 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
     <div className="wf-list">
       <div className="wf-between">
         <span>
-          {state
-            ? 'В таблице ' + state.tracked + ' · с подменой ' + state.published
-            : 'Реплики в VIctory'}
+          {gaps
+            ? 'Запись пропусков ведётся автоматически'
+            : state
+              ? 'В таблице ' + state.tracked + ' · с подменой ' + state.published
+              : 'Реплики в VIctory'}
         </span>
         <button className="btn" disabled={busy} onClick={refresh}>
           <RefreshCw size={14} /> Обновить
         </button>
       </div>
-      {latest?.session && (
+      {gaps && (
+        <div className="miss-totals">
+          <div>
+            <small>В индексе</small>
+            <strong>
+              {latest?.globalIndex && 'covered' in latest.globalIndex
+                ? latest.globalIndex.covered.toLocaleString('ru-RU')
+                : '—'}
+            </strong>
+          </div>
+          <div>
+            <small>Без подмены</small>
+            <strong>{latest?.waiting?.toLocaleString('ru-RU') ?? '—'}</strong>
+          </div>
+          <div>
+            <small>Подключено дублей</small>
+            <strong>{latest?.publishedTotal?.toLocaleString('ru-RU') ?? '—'}</strong>
+          </div>
+        </div>
+      )}
+      {!gaps && latest?.session && (
         <Session
           session={latest.session}
           catalogLines={latest.catalogLines}
           disk={latest.globalIndex === undefined ? state?.globalIndex : latest.globalIndex}
         />
       )}
-      <div className="wf-grid">
-        <EventCard marked event={latest?.marked} />
-        <EventCard event={last} />
-      </div>
+      {!gaps && (
+        <div className="wf-grid">
+          <EventCard marked event={latest?.marked} />
+          <EventCard event={last} />
+        </div>
+      )}
       {(failed || latest?.eventError) && (
         <p role="alert">Событие недоступно. Запрос повторится автоматически.</p>
       )}
       <details open={expanded} onToggle={(e) => setExpanded(e.currentTarget.open)}>
-        <summary>Журнал пропусков</summary>
+        <summary>{gaps ? 'Очередь на озвучку' : 'Журнал пропусков'}</summary>
         {expanded && (
           <Misses
             session={latest?.session}
@@ -119,7 +143,17 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
         )}
       </details>
       {error && <p role="alert">{error}</p>}
-      {row && state && (
+      {gaps && latest?.session && (
+        <details>
+          <summary>Подключение и индекс игры</summary>
+          <Session
+            session={latest.session}
+            catalogLines={latest.catalogLines}
+            disk={latest.globalIndex}
+          />
+        </details>
+      )}
+      {!gaps && row && state && (
         <section className="wf-card">
           <div className="wf-between">
             <strong>{row.label || row.wave}</strong>
