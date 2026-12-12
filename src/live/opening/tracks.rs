@@ -60,16 +60,73 @@ pub(super) fn playback(root: &Path) -> Result<()> {
     Ok(())
 }
 
+// Genuinely quiet gaps are shortened before syllables are sped up. The
+// transitions at both ends of a pause stay, and the splice is crossfaded.
+fn compact_pauses(pcm: &mut Vec<i16>, target: usize) {
+    if pcm.len() <= target {
+        return;
+    }
+    let mut gaps = Vec::new();
+    let mut first = 0;
+    for (n, window) in pcm.chunks(480).enumerate() {
+        if window.iter().any(|s| s.unsigned_abs() > 70) {
+            if n > first + 14 {
+                gaps.push((first * 480, n * 480));
+            }
+            first = n + 1;
+        }
+    }
+    for (a, b) in gaps.into_iter().rev() {
+        let drop = (b - a - 4800).min(pcm.len() - target);
+        if drop == 0 {
+            break;
+        }
+        let mid = (a + b - drop) / 2;
+        for i in 0..240 {
+            let f = i as i32;
+            pcm[mid + i] = ((i32::from(pcm[mid + i]) * (240 - f)
+                + i32::from(pcm[mid + i + drop]) * f)
+                / 240) as i16;
+        }
+        pcm.drain(mid + 240..mid + 240 + drop);
+    }
+}
+
+#[test]
+fn shorten_only_the_excess_quiet_time() {
+    let mut pcm = [vec![150; 480], vec![0; 14400], vec![-200; 480]].concat();
+    compact_pauses(&mut pcm, 9600);
+    assert_eq!(pcm.len(), 9600);
+    compact_pauses(&mut pcm, 2000);
+    assert_eq!(
+        pcm,
+        [vec![150; 480], vec![0; 4800], vec![-200; 480]].concat()
+    );
+}
+
 fn stretch(root: &Path, c: &Cue, original: &[i16]) -> Result<(Vec<i16>, f64)> {
-    let key = c.key();
+    let key = c.recording().key();
     let input = audio::read(&root.join(format!("raw/{key}.wav")))?;
-    let m = audio::measure(&input);
+    let input = match c.trim {
+        Some((a, b)) => input
+            .get(a * 48..b * 48)
+            .context("Монтаж за границами исходного дубля")?,
+        None => input.as_slice(),
+    };
+    let m = audio::measure(input);
     ensure!(m.peak > -50., "Пустой дубль");
     let start = m.lead_ms.saturating_sub(15) * 48;
     let end = input.len() - m.tail_ms.saturating_sub(35) * 48;
     ensure!(end > start);
     let mut pcm = input[start..end].to_vec();
-    let len = original.len();
+    let lead = if hex(&c.bank, 24) {
+        let start = audio::measure(original).lead_ms.saturating_sub(20) * 48;
+        start.min(original.len().saturating_sub(pcm.len().min(original.len())))
+    } else {
+        0
+    };
+    let len = original.len() - lead;
+    compact_pauses(&mut pcm, len);
     let ratio = pcm.len() as f64 / len as f64;
     if ratio > 1.0 {
         let tmp = tempfile::tempdir_in(root)?;
@@ -78,7 +135,12 @@ fn stretch(root: &Path, c: &Cue, original: &[i16]) -> Result<(Vec<i16>, f64)> {
         pcm = audio::convert(
             &path,
             &tmp.path().join("out.wav"),
-            &format!("atempo={:.6}", ratio * 1.025),
+            &if ratio > 1.8 {
+                let speed = (ratio * 1.025).sqrt();
+                format!("atempo={speed:.6},atempo={speed:.6}")
+            } else {
+                format!("atempo={:.6}", ratio * 1.025)
+            },
         )?;
     }
     ensure!(!pcm.is_empty());
@@ -90,6 +152,10 @@ fn stretch(root: &Path, c: &Cue, original: &[i16]) -> Result<(Vec<i16>, f64)> {
     for (i, s) in pcm.iter_mut().enumerate() {
         let fade = (i.min(len - i - 1) as f64 / 240.).min(1.);
         *s = (f64::from(*s) * gain * fade).round() as i16;
+    }
+    if lead > 0 {
+        pcm.resize(original.len(), 0);
+        pcm.rotate_right(lead);
     }
     Ok((pcm, ratio))
 }
@@ -132,7 +198,7 @@ fn record(root: &Path, channel: &str) -> Result<Route> {
     Ok(route)
 }
 
-fn generation(path: &Path, data: &[u8]) -> Result<()> {
+pub(super) fn generation(path: &Path, data: &[u8]) -> Result<()> {
     if path.try_exists()? {
         ensure!(
             bounded(path, data.len() as u64)? == data,
@@ -151,7 +217,7 @@ fn audit(st: &Studio, root: &Path, cues: &[Cue]) -> Result<()> {
         let wav = root.join(format!("clips/{}.wav", c.key()));
         let digest = blake3::hash(&fs::read(&wav)?);
         let cache = root.join("checks").join(format!("{digest}.json"));
-        let item = if cache.is_file() {
+        let cached = if cache.is_file() {
             serde_json::from_slice::<Value>(&fs::read(cache)?)?
         } else {
             let mut v = json!(c);
@@ -170,6 +236,16 @@ fn audit(st: &Studio, root: &Path, cues: &[Cue]) -> Result<()> {
             }
             v
         };
+        // A waveform may have been reused at a different time or against
+        // corrected text. Cache recognition only, never the old verdict.
+        let mut item = json!(c);
+        item["asr"] = cached["asr"].clone();
+        item["error"] = cached["error"].clone();
+        item["exact"] = json!(
+            cached["asr"]
+                .as_str()
+                .is_some_and(|s| asr::words(s) == asr::words(&c.text))
+        );
         report.push(item);
     }
     println!(
@@ -278,10 +354,18 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                         (!unique.insert(hash)).then_some(hash)
                     })
                     .collect();
+                let source = pcm.clone();
                 for c in &group {
-                    let dst = pcm
-                        .get_mut(c.start * 48..c.end * 48)
-                        .context("Реплика за пределами сцены")?;
+                    pcm.get_mut(c.start * 48..c.end * 48)
+                        .context("Реплика за пределами сцены")?
+                        .fill(0);
+                }
+                for c in &group {
+                    let mut clip = source
+                        .get(c.start * 48..c.end * 48)
+                        .context("Реплика за пределами сцены")?
+                        .to_vec();
+                    let dst = clip.get_mut(..).context("Реплика за пределами сцены")?;
                     let delay = onset(&index, c, &repeats)?;
                     let (take, ratio) = stretch(root, c, &dst[delay..])?;
                     dst[..delay].fill(0);
@@ -310,6 +394,9 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                     if !dest.exists() || audio::read(&dest)? != dst {
                         audio::write(&dest, dst)?;
                     }
+                    for (sample, voice) in pcm[c.start * 48..c.end * 48].iter_mut().zip(dst) {
+                        *sample = sample.saturating_add(*voice);
+                    }
                 }
             } else {
                 // Reflections of the English dialogue also reach the two ambience stems.
@@ -318,7 +405,9 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                 for c in &group {
                     let a = c.start * 48;
                     let clip = audio::read(&root.join(format!("clips/{}.wav", c.key())))?;
-                    speech[a..c.end * 48].copy_from_slice(&clip);
+                    for (sample, voice) in speech[a..c.end * 48].iter_mut().zip(clip) {
+                        *sample = sample.saturating_add(voice);
+                    }
                     let b = (c.end + 100) * 48;
                     let lo = a.saturating_sub(2400);
                     let hi = (b + 7200).min(pcm.len());
@@ -444,6 +533,8 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
     }
     // A cutscene can hand off to a standalone dialogue immediately.
     // The studio's checked index is reused, never a path from the cue sheet.
+    let mut solo = BTreeMap::new();
+    let mut baseline = None;
     for c in cues.iter().filter(|c| hex(&c.bank, 24)) {
         let mut r = index(st, &c.bank)?;
         let original = audio::read(
@@ -460,10 +551,31 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
         let bytes = wav(&path, r.samples)?;
         let hash = blake3::hash(&bytes).to_string();
         let target = dir.join("takes").join(format!("{hash}.wav"));
+        let previous = routes.get(&r.id).and_then(|old| old.take.as_deref());
+        let inherited = if updating && previous.is_some() && previous != Some(&hash) {
+            if baseline.is_none() {
+                let backup: Table = serde_json::from_slice(&bounded(&before, TABLE_BYTES)?)?;
+                baseline = Some(
+                    backup
+                        .entries
+                        .into_iter()
+                        .map(|r| (r.id, r.take))
+                        .collect::<BTreeMap<_, _>>(),
+                );
+            }
+            baseline
+                .as_ref()
+                .and_then(|b| b.get(&r.id))
+                .and_then(|take| take.as_deref())
+                == previous
+                || published_solo(st)?
+                    .get(&r.id)
+                    .is_some_and(|v| v["live"].as_str() == previous)
+        } else {
+            false
+        };
         ensure!(
-            routes
-                .get(&r.id)
-                .is_none_or(|old| old.take.is_none() || old.take.as_ref() == Some(&hash)),
+            inherited || previous.is_none() || previous == Some(&hash),
             "Есть другой дубль {}",
             r.id
         );
@@ -473,11 +585,16 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
         if mode == "verify" {
             ensure!(bounded(&target, bytes.len() as u64)? == bytes);
         }
-        r.take = Some(hash);
+        r.take = Some(hash.clone());
         routes.insert(r.id.clone(), r);
         let mut item = json!(c);
         item["ratio"] = json!(ratio);
         item["id"] = json!(c.key());
+        item["live"] = json!(hash);
+        ensure!(
+            solo.insert(c.bank.clone(), item.clone()).is_none(),
+            "Повтор реплики"
+        );
         report.push(item);
     }
     let next = Table {
@@ -512,6 +629,10 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
         ensure!(original == bytes, "Другая таблица");
     }
     if mode == "publish" {
+        generation(
+            &root.join(format!("solo-{}.json", blake3::hash(&bytes))),
+            &serde_json::to_vec_pretty(&solo)?,
+        )?;
         if updating && original != bytes {
             let saved = root.join(format!("published-{}.json", blake3::hash(&original)));
             generation(&saved, &original)?;

@@ -131,6 +131,7 @@ pub fn run(st: &Studio, mode: &str, activate: bool) -> Result<()> {
         .map(|r| (r.id.clone(), r))
         .collect::<BTreeMap<_, _>>();
     let mut list = choose(&folder)?;
+    let solo = opening::published_solo(st)?;
     let mut ids = HashSet::new();
     let mut samples = 0u64;
     for item in &mut list {
@@ -147,6 +148,16 @@ pub fn run(st: &Studio, mode: &str, activate: bool) -> Result<()> {
         let digest = blake3::hash(&bytes).to_string();
         let path = dir.join("takes").join(format!("{digest}.wav"));
         let active = entries.get(&id).and_then(|r| r.take.as_ref());
+        if mode == "verify"
+            && let Some(edition) = solo.get(&id)
+            && let Some(live) = active.filter(|h| edition["live"] == **h)
+        {
+            let file = dir.join("takes").join(format!("{live}.wav"));
+            ensure!(blake3::hash(&wav(&file, route.samples)?).to_string() == *live);
+            samples += route.samples as u64;
+            item["adapted"] = json!(false);
+            continue;
+        }
         ensure!(
             active.is_none_or(|x| x == &digest),
             "Уже есть другой дубль {id}"
@@ -219,7 +230,20 @@ pub fn report(st: &Studio) -> Result<Value> {
         .into_iter()
         .filter_map(|r| Some((r.id, r.take?)))
         .collect::<BTreeMap<_, _>>();
+    let solo = opening::published_solo(st)?;
     for row in &mut list {
+        let id = arg(row, "id")?;
+        if let Some(edition) = solo.get(id)
+            && active.get(id).is_some_and(|h| edition["live"] == *h)
+        {
+            for key in ["live", "role", "tag", "text", "ratio"] {
+                row[key] = edition[key].clone();
+            }
+            row["adapted"] = json!(false);
+            for k in ["asr", "profile", "errors", "output", "words", "peak", "rms"] {
+                row[k] = Value::Null;
+            }
+        }
         row["active"] = json!(
             active
                 .get(arg(row, "id")?)

@@ -36,7 +36,7 @@ const Cloud=(()=>{
       const filter=$('pilotRole').value,q=$('pilotFind').value.trim().toLowerCase();
       const matches=list.filter(t=>(!filter||filter===(roles[t.role]?t.role:'other'))&&(t.text+' '+t.label).toLowerCase().includes(q));
       rows.innerHTML=matches.map(t=>'<section class="pilotRow"><small>'+esc(roles[t.role]||t.role)+' · '+esc(t.label)+(t.active?'':' · отключено')+(t.adapted?' · адаптация':'')+'</small>'+
-        '<p>'+esc(t.text)+'</p><p class="note">'+esc(moods[t.mood[0]])+' → '+esc(moods[t.output[0]])+' · '+esc(acting[t.tag]||'Без подсказки')+'</p>'+
+        '<p>'+esc(t.text)+'</p><p class="note">'+esc(moods[t.mood[0]])+' → '+esc(moods[t.output?.[0]]||'Дубль по субтитрам')+' · '+esc(acting[t.tag]||'Без подсказки')+'</p>'+
         '<button data-original="'+esc(t.id)+'">Оригинал</button> <button class="primary" data-dub="'+esc(t.id)+'">Дубль</button> <button data-line="'+esc(t.id)+'">Открыть</button></section>').join('')||'<p>Совпадений нет</p>';
     }
     rows.onclick=async e=>{
