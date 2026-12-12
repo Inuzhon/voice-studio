@@ -22,6 +22,7 @@ use voice_pipeline::{Cast, CastRequest, new_take};
 pub use voice_pipeline::{id, now};
 
 enum Action {
+    OriginalSpeech,
     ImportPart(editor::Fragment, tempfile::TempPath),
     Fragment(editor::Fragment),
     Montage(editor::Publish),
@@ -71,6 +72,7 @@ impl Studio {
             &config.index,
             Some(&config.root.join("chase/localized.tsv")),
         )?;
+        crate::chase::discovery::restore(&config, &catalog)?;
         let project = catalog::load_project(&config.root)?;
         let (queue, worker) = if background {
             let (queue, worker) = Queue::open(&config.root, || Action::Score)?;
@@ -149,6 +151,9 @@ impl Studio {
         }
         fs::create_dir_all(&dir)?;
         let tmp = tempfile::tempdir_in(&dir)?;
+        if crate::chase::discovery::extract(self, row, tmp.path(), &path)? {
+            return Ok(path);
+        }
         let wav = archive::extract(&self.config.tools, &row.clip()?, &tmp.path().join("source"))?;
         ensure!(
             audio::read(&wav)?.len() == row.samples as usize,
@@ -379,6 +384,7 @@ impl Studio {
         let progress = |s: &str| self.queue.progress(&t.key, s);
         let root = &self.config.root;
         match t.action {
+            Action::OriginalSpeech => crate::chase::discovery::recognize(self, &t.line),
             Action::Fragment(f) => f.generate(self, &t.line, &t.key, &progress, None),
             Action::ImportPart(f, path) => {
                 f.generate(self, &t.line, &t.key, &progress, Some(&path))
@@ -594,12 +600,25 @@ impl Studio {
             }
         }
         drop(p);
-        json!({"total":self.catalog.rows.len(),"unique":self.catalog.unique,"banks":self.catalog.banks,"initial":self.catalog.default,
+        let count = self.catalog.total_rows();
+        json!({"total":count,"unique":self.catalog.unique+(count-self.catalog.rows.len()),"banks":self.catalog.banks,"initial":self.catalog.default,
             "root":root,"free":fs2::available_space(root).unwrap_or(0),"packages":packages,"takes":takes,"recognition":crate::asr::installed(&root.join("gigaam")),
             "models":voice_engine::status(root)})
     }
 }
 impl Studio {
+    pub fn original_speech(&self, id: &str) -> Result<String> {
+        let row = self.catalog.get(id)?;
+        ensure!(
+            row.ambient.is_some() && row.original_text.get().is_none(),
+            "Проверь исходную запись"
+        );
+        ensure!(
+            crate::asr::installed(&self.config.root.join("gigaam")),
+            "Установи GigaAM в разделе моделей"
+        );
+        self.enqueue(id, format!("GigaAM · {}", row.hint), Action::OriginalSpeech)
+    }
     pub fn recognize(&self, line: &str, take: &str) -> Result<String> {
         let row = self.catalog.get(line)?;
         self.enqueue(

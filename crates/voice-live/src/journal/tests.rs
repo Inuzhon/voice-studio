@@ -75,6 +75,63 @@ fn hit(id: &str, seq: usize, session_ms: u64) -> String {
 }
 
 #[test]
+fn frequency_selection_and_restart_preserve_session_counts() -> Result<()> {
+    let st = Fixture::new()?;
+    let dir = st.root().join("live");
+    let a = "a".repeat(24);
+    let b = "b".repeat(24);
+    let c = "c".repeat(24);
+    fs::write(dir.join("missing.1.jsonl"), hit(&a, 1, 1) + &hit(&a, 2, 1))?;
+    fs::write(
+        dir.join("missing.jsonl"),
+        hit(&a, 2, 1) + &hit(&b, 3, 2) + &hit(&c, 4, 2),
+    )?;
+    let mut cursor = (0, 0);
+    assert_eq!(discovery_batch(&st, &mut cursor)?.len(), 3);
+    assert!(discovery_batch(&st, &mut cursor)?.is_empty());
+    let mut q = json!({"op":"liveStatus","missing":true,"order":"frequency","limit":2});
+    let first = st.poll(q.clone())?;
+    assert_eq!(first["waiting"], 3);
+    assert_eq!(first["missing"]["items"][0]["id"], a);
+    assert_eq!(first["missing"]["items"][1]["id"], c);
+    q["offset"] = json!(2);
+    assert_eq!(st.poll(q.clone())?["missing"]["items"][0]["id"], b);
+    q["offset"] = json!(0);
+    q["order"] = json!("recent");
+    assert_eq!(st.poll(q.clone())?["missing"]["items"][0]["id"], c);
+    let pick = json!({"op":"missPick","id":a,"picked":true});
+    assert!(st.poll(pick.clone()).is_err());
+    let editor = Author {
+        id: "user".into(),
+        role: "editor".into(),
+        name: "Тест".into(),
+    };
+    api(&st, &editor, &pick)?;
+    *st.heard.lock().unwrap() = Heard::default();
+    q["picked"] = json!(true);
+    let p = st.poll(q.clone())?;
+    assert_eq!(p["missing"]["selected"], 1);
+    assert_eq!(p["missing"]["items"][0]["pickedBy"], "Тест");
+    q["pid"] = json!(42);
+    q["session_ms"] = json!(2);
+    assert_eq!(st.poll(q.clone())?["missing"]["matched"], 0);
+    api(
+        &st,
+        &editor,
+        &json!({"op":"missPick","id":a,"picked":false}),
+    )?;
+    assert!(
+        api(
+            &st,
+            &editor,
+            &json!({"op":"missPick","id":"d".repeat(24),"picked":true})
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn appends_and_rotations_preserve_opening_gaps_with_or_without_studio() -> Result<()> {
     let st = Fixture::new()?;
     let dir = st.root().join("live");

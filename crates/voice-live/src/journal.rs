@@ -81,7 +81,13 @@ pub(super) fn coverage(st: &impl Host, dir: &Path) -> Value {
 // Tiny change hint for liveStatus, including sessions without a relay.
 pub(super) fn revision(dir: &Path) -> String {
     let mut revision = String::new();
-    for file in ["missing.jsonl", "missing.1.jsonl", "current.json"] {
+    for file in [
+        "missing.jsonl",
+        "missing.1.jsonl",
+        "current.json",
+        "missing-archive",
+        "picks.json",
+    ] {
         if let Ok(Some(s)) = stamp(&dir.join(file)) {
             let time = s
                 .modified
@@ -122,6 +128,7 @@ type EventKey = (Session, u64, u64);
 
 #[derive(Default)]
 struct Journal {
+    epoch: u64,
     all: Totals,
     firsts: Vec<Miss>,
     sessions: HashMap<Session, Totals>,
@@ -216,7 +223,10 @@ impl Journal {
                 *old != new && (i + 1 != n || old.len >= new.len || old.created != new.created)
             })
         {
-            *self = Self::default();
+            *self = Self {
+                epoch: self.epoch.wrapping_add(1),
+                ..Default::default()
+            };
         }
         for (i, (path, s)) in segments
             .into_iter()
@@ -264,6 +274,10 @@ impl Journal {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    picks: BTreeMap<String, String>,
+    picks_stamp: Option<Stamp>,
+    discovery: String,
+    generation: u64,
     journal: Journal,
     table_stamp: Option<Stamp>,
     active: HashSet<String>,
@@ -301,6 +315,16 @@ impl Cache {
 
     fn refresh(&mut self, dir: &Path) -> Result<()> {
         self.journal.refresh(dir)?;
+        let path = dir.join("picks.json");
+        let stamp_picks = stamp(&path)?;
+        if self.picks_stamp != stamp_picks {
+            self.picks = if stamp_picks.is_some() {
+                serde_json::from_slice(&bounded(&path, 16 << 20)?)?
+            } else {
+                BTreeMap::new()
+            };
+            self.picks_stamp = stamp_picks;
+        }
         let s = stamp(&dir.join("current.json"))?;
         if self.table_stamp != s {
             self.active = Table::load(dir)?
@@ -339,6 +363,9 @@ impl Cache {
             .replace('ё', "е");
         ensure!(search.len() <= 1024, "Слишком длинный запрос");
         let mut remaining = 0;
+        let mut selected = 0;
+        let frequent = v["order"] == "frequency";
+        let filter = v["group"].as_str().unwrap_or("");
         let mut rows = Vec::new();
         for (id, hits) in &totals.rows {
             let resolved = self.active.contains(id);
@@ -347,9 +374,21 @@ impl Cache {
             } else if v["unresolved"] == true {
                 continue;
             }
+            if !filter.is_empty() {
+                let kind = group(catalog, id, &self.scenes);
+                if filter != kind
+                    && !(filter == "police" && matches!(kind, "patrol" | "center" | "heli"))
+                {
+                    continue;
+                }
+            }
             if !search.is_empty() && !id.contains(&search) {
                 let found = if let Ok(row) = catalog.get(id) {
                     row.search.contains(&search)
+                        || row
+                            .original_text
+                            .get()
+                            .is_some_and(|s| s.to_lowercase().replace('ё', "е").contains(&search))
                 } else {
                     self.scenes.get(id).is_some_and(|(label, text)| {
                         [label, text]
@@ -361,7 +400,18 @@ impl Cache {
                     continue;
                 }
             }
-            rows.push((resolved, Reverse(hits.last), id, hits.count));
+            let picked = self.picks.contains_key(id);
+            selected += usize::from(picked);
+            if v["picked"] == true && !picked {
+                continue;
+            }
+            rows.push((
+                resolved,
+                Reverse(if frequent { hits.count } else { 0 }),
+                Reverse(hits.last),
+                id,
+                hits.count,
+            ));
         }
         let matched = rows.len();
         let offset = if offset >= matched {
@@ -383,7 +433,7 @@ impl Cache {
         let mut resolved = Vec::new();
         let mut items = Vec::new();
         let markup = regex::Regex::new(r"~[^~]*~")?;
-        for &(active, Reverse(last), id, count) in page.iter() {
+        for &(active, _, Reverse(last), id, count) in page.iter() {
             if active {
                 resolved.push(id);
             }
@@ -392,7 +442,7 @@ impl Cache {
             } else if let Some((label, text)) = self.scenes.get(id) {
                 ("opening", label, text)
             } else {
-                items.push(json!({"id":id,"source":"unknown","at_ms":last,"count":count}));
+                items.push(json!({"id":id,"source":"unknown","at_ms":last,"count":count,"group":"unknown","pickedBy":self.picks.get(id)}));
                 continue;
             };
             let text = markup
@@ -400,13 +450,100 @@ impl Cache {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            items.push(json!({"id":id,"source":source,"label":label,"text":text,"at_ms":last,"count":count}));
+            let row = catalog.get(id).ok();
+            items.push(json!({"id":id,"source":source,"label":label,"text":text,"at_ms":last,"count":count,
+                "group":group(catalog,id,&self.scenes),"speaker":row.map(|r|&r.hint),"en":row.map(|r|r.original_text.get().unwrap_or(&r.en)),
+                "playable":row.is_some_and(|r|r.status=="single"),"pickedBy":self.picks.get(id)}));
         }
         Ok(
-            json!({"items":items,"sessions":sessions,"total":totals.total,"unique":totals.rows.len(),
+            json!({"items":items,"sessions":sessions,"total":totals.total,"unique":totals.rows.len(),"selected":selected,"discovery":self.discovery,
             "remaining":remaining,"matched":matched,"offset":offset,"limit":limit,"resolved":resolved,
             "skipped":self.journal.skipped+usize::from(self.journal.partial),"sceneError":self.scene_error}),
         )
+    }
+}
+
+fn group(catalog: &Catalog, id: &str, scenes: &HashMap<String, (String, String)>) -> &'static str {
+    let Ok(r) = catalog.get(id) else {
+        return if scenes.contains_key(id) {
+            "scene"
+        } else {
+            "unknown"
+        };
+    };
+    match r.selector.split('/').next().unwrap_or("") {
+        "0xd22595cd38f2e2ed" => "center",
+        "0x8d69c701181f6777" => "heli",
+        "0xdba16ef85233fb29" if r.bank.starts_with("audio/sfx/chase/") => "patrol",
+        "0xdba16ef85233fb29" => "ped",
+        _ => "catalog",
+    }
+}
+
+pub(super) fn pick(st: &impl Host, author: &Author, dir: &Path, v: &Value) -> Result<Value> {
+    ensure!(author.editor(), "Только редактор может менять очередь");
+    let id = arg(v, "id")?;
+    let enabled = v["picked"].as_bool().context("Укажи действие")?;
+    let cache = st.heard().lock().unwrap().journal.clone();
+    let mut c = cache.lock().unwrap();
+    c.refresh(dir)?;
+    ensure!(c.journal.all.rows.contains_key(id), "Пропуск не найден");
+    let mut next = c.picks.clone();
+    if enabled {
+        ensure!(!c.active.contains(id), "Дубль уже подключён");
+        next.entry(id.into()).or_insert_with(|| author.name.clone());
+    } else {
+        next.remove(id);
+    }
+    let bytes = serde_json::to_vec(&next)?;
+    ensure!(bytes.len() <= 16 << 20);
+    let file = dir.join("picks.json");
+    atomic(&file, &bytes, true)?;
+    c.picks = next;
+    c.picks_stamp = stamp(&file)?;
+    c.generation += 1;
+    Ok(json!(true))
+}
+
+pub(super) fn summary(st: &impl Host, dir: &Path, v: &mut Value) {
+    let cache = st.heard().lock().unwrap().journal.clone();
+    let c = cache.lock().unwrap();
+    v["missingRevision"] = json!(format!("{}-{}", revision(dir), c.generation));
+    v["publishedTotal"] = json!(c.active.len());
+}
+
+/// Poll file stamps in the server even when nobody has the browser open.
+/// Only hand off new IDs; reading the large map must never hold this lock.
+pub fn discovery_batch(st: &impl Host, cursor: &mut (u64, usize)) -> Result<Vec<String>> {
+    let cache = st.heard().lock().unwrap().journal.clone();
+    let mut c = cache.lock().unwrap();
+    c.refresh(&st.root().join("live"))?;
+    let waiting = c.journal.all.rows.len().saturating_sub(
+        c.active
+            .iter()
+            .filter(|id| c.journal.all.rows.contains_key(*id))
+            .count(),
+    );
+    let list = &c.journal.firsts;
+    if cursor.0 != c.journal.epoch || cursor.1 > list.len() {
+        *cursor = (c.journal.epoch, 0)
+    }
+    let ids = list[cursor.1..]
+        .iter()
+        .filter(|hit| st.catalog().position(&hit.id).is_none())
+        .map(|hit| hit.id.clone())
+        .collect();
+    cursor.1 = list.len();
+    drop(c);
+    st.heard().lock().unwrap().waiting = waiting;
+    Ok(ids)
+}
+pub fn discovery_state(st: &impl Host, status: &str, changed: bool) {
+    let cache = st.heard().lock().unwrap().journal.clone();
+    let mut c = cache.lock().unwrap();
+    if c.discovery != status || changed {
+        c.discovery = status.into();
+        c.generation += 1
     }
 }
 

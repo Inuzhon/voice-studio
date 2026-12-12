@@ -75,7 +75,16 @@ fn api(
         "models" if author.owner() => models::api(&st.config.root, v),
         "pilot" if author.owner() => live::pilot::report(st),
         "leadReport" => leads::results(st),
-        "live" | "liveStatus" => live::api(st, author, v),
+        "live" | "liveStatus" | "missPick" => {
+            if v["op"] == "live"
+                && author.owner()
+                && matches!(v["action"].as_str(), Some("watch" | "publish"))
+                && st.catalog.get(id)?.ambient.is_some()
+            {
+                st.original(id)?;
+            }
+            live::api(st, author, v)
+        }
         "sceneList" => Ok(st.library.lock().unwrap().scenes()),
         "review" | "save" => team::write(st, author, v, access.enabled),
         "feed" => team::feed(st, v),
@@ -111,6 +120,7 @@ fn api(
         "voices" => Ok(json!(st.voices()?)),
         "voice" => st.create_voice(id, arg(v, "take")?, arg(v, "name")?),
         "recognize" => Ok(json!(st.recognize(id, arg(v, "take")?)?)),
+        "originalSpeech" => Ok(json!(st.original_speech(id)?)),
         "jobs" => {
             let mut jobs = st.jobs.lock().unwrap().clone();
             if !author.owner() {
@@ -166,8 +176,15 @@ fn api(
                 _ => bail!("Неизвестная глава"),
             };
             let indices: Box<dyn Iterator<Item = usize> + '_> = match order {
-                "story" => Box::new(st.catalog.story.order.iter().copied()),
-                "catalog" => Box::new(0..st.catalog.rows.len()),
+                "story" => Box::new(
+                    st.catalog
+                        .story
+                        .order
+                        .iter()
+                        .copied()
+                        .chain(st.catalog.rows.len()..st.catalog.total_rows()),
+                ),
+                "catalog" => Box::new(0..st.catalog.total_rows()),
                 "heard" => Box::new(st.heard.lock().unwrap().order.clone().into_iter()),
                 _ => bail!("Неизвестный порядок"),
             };
@@ -177,7 +194,7 @@ fn api(
             let voices = st.speakers.lock().unwrap().view(&p);
             let mut matches = Vec::new();
             for index in indices {
-                let r = &st.catalog.rows[index];
+                let r = st.catalog.at(index);
                 if (chapter == "unknown" && r.story.is_some())
                     || (chapter == "mapped" && r.story.is_none())
                     || (chapter_number > 0 && r.story.is_none_or(|s| s.chapter != chapter_number))
@@ -239,10 +256,13 @@ fn api(
                                 .replace('ё', "е")
                         })
                         .unwrap_or_default();
-                    if !words
-                        .iter()
-                        .all(|w| r.search.contains(w) || extra.contains(w))
-                    {
+                    if !words.iter().all(|w| {
+                        r.search.contains(w)
+                            || extra.contains(w)
+                            || r.original_text
+                                .get()
+                                .is_some_and(|s| s.to_lowercase().replace('ё', "е").contains(w))
+                    }) {
                         continue;
                     }
                 }
@@ -251,12 +271,11 @@ fn api(
             let count = matches.len();
             let position = st
                 .catalog
-                .lookup
-                .get(anchor)
-                .and_then(|i| matches.iter().position(|v| v == i));
+                .position(anchor)
+                .and_then(|i| matches.iter().position(|v| *v == i));
             let page_offset = position.map_or(offset, |i| i / 70 * 70);
             let results=matches.into_iter().skip(page_offset).take(70).map(|i|{
-                    let r=&st.catalog.rows[i];
+                    let r=st.catalog.at(i);
                     let e = p.get(&r.id);
                     let best = e.and_then(|x| {
                         x.takes
@@ -291,9 +310,11 @@ fn api(
                 .map(voice_project::ranking::rank)
                 .collect();
             let published = st.library.lock().unwrap().lines.get(id).cloned();
-            Ok(
-                json!({"row":r,"entry":entry,"published":published,"trash":trash,"ranks":ranks,"revision":team::revision(&entry.draft)}),
-            )
+            let mut value = json!({"row":r,"entry":entry,"published":published,"trash":trash,"ranks":ranks,"revision":team::revision(&entry.draft)});
+            if let Some(text) = r.original_text.get() {
+                value["row"]["en"] = json!(text)
+            }
+            Ok(value)
         }
         "trashTake" | "restoreTake" => {
             ensure!(author.owner(), "Только владелец управляет корзиной");
@@ -728,6 +749,7 @@ fn main() -> Result<()> {
     let st = Studio::new(config)?;
     live::library::observe(&st)?;
     live::observe(&st)?;
+    chase::discovery::start(&st)?;
     let bind = if enabled {
         format!("0.0.0.0:{team_port}")
     } else {

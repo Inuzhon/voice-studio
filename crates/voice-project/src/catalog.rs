@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use std::sync::{OnceLock, RwLock};
 use std::{
     collections::{BTreeSet, HashMap},
     fs::{self, File},
@@ -52,6 +53,10 @@ impl Config {
 }
 #[derive(Serialize, Debug)]
 pub struct Line {
+    #[serde(skip)]
+    pub original_text: OnceLock<String>,
+    #[serde(skip)]
+    pub ambient: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub story: Option<crate::story::Place>,
     pub id: String,
@@ -85,6 +90,10 @@ impl Line {
     }
 }
 pub struct Catalog {
+    // Stable addresses let the editor keep borrowing a line while the journal
+    // adds other rows. Allocate a page only when the game actually encounters it.
+    discovered: Vec<OnceLock<Box<[OnceLock<Line>]>>>,
+    discovered_ids: RwLock<HashMap<String, usize>>,
     pub story: crate::story::Index,
     pub rows: Vec<Line>,
     pub lookup: HashMap<String, usize>,
@@ -156,6 +165,8 @@ impl Catalog {
                 default = Some(id.clone())
             }
             rows.push(Line {
+                original_text: OnceLock::new(),
+                ambient: None,
                 story: None,
                 id,
                 status: status.into(),
@@ -176,6 +187,8 @@ impl Catalog {
         let default = default.unwrap_or(rows.first().context("Пустой каталог")?.id.clone());
         Ok(Self {
             story: crate::story::Index::build(&mut rows)?,
+            discovered: (0..8192).map(|_| OnceLock::new()).collect(),
+            discovered_ids: RwLock::default(),
             rows,
             lookup,
             banks,
@@ -183,8 +196,42 @@ impl Catalog {
             default,
         })
     }
+    pub fn remember(&self, row: Line) -> Result<()> {
+        let mut ids = self.discovered_ids.write().unwrap();
+        if self.lookup.contains_key(&row.id) || ids.contains_key(&row.id) {
+            return Ok(());
+        }
+        let n = ids.len();
+        let page = self
+            .discovered
+            .get(n / 256)
+            .context("Достигнут предел фонового каталога")?
+            .get_or_init(|| (0..256).map(|_| OnceLock::new()).collect());
+        let id = row.id.clone();
+        ensure!(page[n % 256].set(row).is_ok());
+        ids.insert(id, self.rows.len() + n);
+        Ok(())
+    }
+    pub fn total_rows(&self) -> usize {
+        self.rows.len() + self.discovered_ids.read().unwrap().len()
+    }
+    pub fn position(&self, id: &str) -> Option<usize> {
+        self.lookup
+            .get(id)
+            .copied()
+            .or_else(|| self.discovered_ids.read().unwrap().get(id).copied())
+    }
+    pub fn at(&self, index: usize) -> &Line {
+        if index < self.rows.len() {
+            return &self.rows[index];
+        }
+        let n = index - self.rows.len();
+        self.discovered[n / 256].get().unwrap()[n % 256]
+            .get()
+            .unwrap()
+    }
     pub fn get(&self, id: &str) -> Result<&Line> {
-        Ok(&self.rows[*self.lookup.get(id).context("Реплика не найдена")?])
+        Ok(self.at(self.position(id).context("Реплика не найдена")?))
     }
 }
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]

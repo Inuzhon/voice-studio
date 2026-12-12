@@ -1,6 +1,6 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
 mod journal;
-pub use journal::unresolved_misses;
+pub use journal::{discovery_batch, discovery_state, unresolved_misses};
 pub mod library;
 pub mod relay;
 #[cfg(test)]
@@ -399,6 +399,7 @@ fn change(st: &impl Host, v: &Value, dir: &Path) -> Result<()> {
 // observations are kept; gaps in the sequence do not mark skipped lines.
 #[derive(Default)]
 pub struct Heard {
+    waiting: usize,
     pub order: Vec<usize>,
     seen: HashSet<usize>,
     journal: std::sync::Arc<Mutex<journal::Cache>>,
@@ -417,7 +418,7 @@ pub fn observe(st: &std::sync::Arc<impl Host>) -> Result<()> {
         let contents = bounded(&path, 16 * 1024 * 1024)?;
         let mut heard = st.heard().lock().unwrap();
         for id in std::str::from_utf8(&contents)?.lines() {
-            if let Some(&i) = st.catalog().lookup.get(id) {
+            if let Some(i) = st.catalog().position(id) {
                 heard.add(i)
             }
         }
@@ -448,7 +449,7 @@ pub fn observe(st: &std::sync::Arc<impl Host>) -> Result<()> {
 }
 pub fn observe_snapshot(st: &impl Host, last: &Path, path: &Path) -> Result<()> {
     let event: Event = serde_json::from_slice(&bounded(last, 4096)?)?;
-    let Some(&i) = st.catalog().lookup.get(&event.id) else {
+    let Some(i) = st.catalog().position(&event.id) else {
         return Ok(());
     };
     let mut heard = st.heard().lock().unwrap();
@@ -519,6 +520,7 @@ pub fn api(st: &impl Host, author: &Author, v: &Value) -> Result<Value> {
             change(st, v, &dir)?;
         }
         "liveStatus" => {}
+        "missPick" => return journal::pick(st, author, &dir, v),
         _ => bail!("Неизвестная операция"),
     }
     let last = event(st, &dir.join("last.json"));
@@ -528,8 +530,9 @@ pub fn api(st: &impl Host, author: &Author, v: &Value) -> Result<Value> {
     if v["op"] == "liveStatus" && v["missing"] == true {
         value["missing"] = journal::page(st, &dir, v)?;
     }
+    value["waiting"] = json!(st.heard().lock().unwrap().waiting);
     if v["monitor"] == true || v["id"].is_string() || v["missing"] == true {
-        value["missingRevision"] = json!(journal::revision(&dir));
+        journal::summary(st, &dir, &mut value);
         value["globalIndex"] = journal::coverage(st, &dir);
     }
     value["catalogLines"] = json!(st.catalog().unique);

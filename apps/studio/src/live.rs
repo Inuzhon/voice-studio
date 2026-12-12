@@ -305,11 +305,11 @@ mod tests {
         assert_eq!(log["unique"], 3);
         assert_eq!(
             log["items"][0],
-            json!({"id":id,"at_ms":300,"count":3,"text":"Тест","source":"catalog","label":"TEST_A"})
+            json!({"id":id,"at_ms":300,"count":3,"text":"Тест","source":"catalog","label":"TEST_A","group":"catalog","speaker":"A","en":"Test","playable":true,"pickedBy":null})
         );
         assert_eq!(
             log["items"][1],
-            json!({"id":scene,"at_ms":200,"count":1,"text":"Привет!","source":"opening","label":"Начало"})
+            json!({"id":scene,"at_ms":200,"count":1,"text":"Привет!","source":"opening","label":"Начало","group":"scene","speaker":null,"en":null,"playable":false,"pickedBy":null})
         );
         assert_eq!(log["items"][2]["source"], "unknown");
         assert_eq!(log["remaining"], 3);

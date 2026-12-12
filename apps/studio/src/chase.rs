@@ -9,6 +9,7 @@ use std::{
 };
 mod audit;
 mod cast;
+pub(crate) mod discovery;
 mod heard;
 mod prepare;
 use opus_index::awc;
