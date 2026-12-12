@@ -64,7 +64,7 @@ try
             if (file.EndsWith(".dll") || file is "Emotion.exe" or "Emotion.deps.json" or "Emotion.runtimeconfig.json")
                 Add(path,"workers/emotion/"+file);
         }
-        foreach(var file in new[]{".env.example","Play-Voice.cmd","docs/portable.md","docs/live.md","docs/team.md","docs/providers.md"})
+        foreach(var file in new[]{".env.example","Play-Voice.cmd","docs/portable.md","docs/live.md","docs/vodka.md","docs/team.md","docs/providers.md"})
             Add(file,file=="docs/portable.md"?"README.md":file);
     }
     ZipFile.ExtractToDirectory(zip,scratch);
