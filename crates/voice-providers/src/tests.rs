@@ -5,9 +5,38 @@ fn settings(model: &str, voice: &str, format: &str) -> Settings {
         model: model.into(),
         voice: voice.into(),
         format: format.into(),
+        tuning: None,
     }
 }
 
+#[test]
+fn v4_tuning_is_explicit_and_bounded() -> Result<()> {
+    let mut s = settings("eleven_v4", "voice", "mp3");
+    s.tuning = Some(Tuning {
+        stability: 30,
+        similarity: 95,
+        seed: Some(42),
+    });
+    let body = |s: &Settings| -> Result<Value> {
+        Ok(serde_json::from_str(
+            &build(ELEVEN, s, "Привет", "demo")?.body.unwrap(),
+        )?)
+    };
+    let v = body(&s)?;
+    assert_eq!(v["seed"], 42);
+    assert_eq!(
+        v["voice_settings"],
+        json!({"stability":0.3,"similarity_boost":0.95})
+    );
+    s.tuning.as_mut().unwrap().seed = None;
+    assert!(body(&s)?.get("seed").is_none());
+    s.model = "eleven_v3".into();
+    assert!(body(&s).is_err());
+    s.model = "eleven_v4".into();
+    s.tuning.as_mut().unwrap().stability = 101;
+    assert!(body(&s).is_err());
+    Ok(())
+}
 #[test]
 fn provider_contracts() -> Result<()> {
     let t = "Фраза \"да\"\n+ &";

@@ -52,6 +52,7 @@ fn main() -> Result<()> {
                 voice: id.into(),
                 model: t.model.clone(),
                 format: "mp3".into(),
+                tuning: None,
             },
             &t.text,
             &t.tag,

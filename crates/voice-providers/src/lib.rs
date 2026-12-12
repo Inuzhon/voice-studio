@@ -100,6 +100,16 @@ pub struct Settings {
     pub model: String,
     pub voice: String,
     pub format: String,
+    #[serde(default)]
+    pub tuning: Option<Tuning>,
+}
+
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tuning {
+    pub stability: u8,
+    pub similarity: u8,
+    pub seed: Option<u32>,
 }
 
 /// Validated synthesis settings bound to the current credential fingerprint.
@@ -126,7 +136,14 @@ fn build(provider: &str, options: &Settings, text: &str, key: &str) -> Result<Re
         model,
         voice,
         format,
+        tuning,
     } = options;
+    if let Some(t) = tuning {
+        ensure!(
+            provider == ELEVEN && model == "eleven_v4" && t.stability <= 100 && t.similarity <= 100,
+            "Проверь настройки Eleven v4"
+        );
+    }
     ensure!(
         !text.trim().is_empty() && text.chars().count() <= 5000,
         "Для внешнего синтеза нужно от 1 до 5000 символов"
@@ -161,11 +178,18 @@ fn build(provider: &str, options: &Settings, text: &str, key: &str) -> Result<Re
                 "Нужны модель ElevenLabs и идентификатор голоса"
             );
             headers.push(format!("xi-api-key: {key}"));
+            let mut payload = json!({"model_id":model,"text":text});
+            if let Some(t) = tuning {
+                payload["voice_settings"] = json!({"stability":f64::from(t.stability)/100.0,"similarity_boost":f64::from(t.similarity)/100.0});
+                if let Some(seed) = t.seed {
+                    payload["seed"] = json!(seed);
+                }
+            }
             (
                 format!(
                     "https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128"
                 ),
-                json!({"model_id":model,"text":text}).to_string(),
+                payload.to_string(),
             )
         }
         FISH => {
@@ -247,6 +271,10 @@ impl Order {
             "{} · {} · {}",
             self.provider, self.options.model, self.options.voice
         );
+        let label = match self.options.tuning {
+            Some(t) => format!("{label} · {} / {}", t.stability, t.similarity),
+            None => label,
+        };
         if self.tag.is_empty() {
             label
         } else {
