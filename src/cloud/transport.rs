@@ -20,7 +20,7 @@ impl Request {
         }
     }
     fn config(&self) -> String {
-        let mut config = String::new();
+        let mut config = format!("url = {}\n", quote(&self.url));
         for header in &self.headers {
             config.push_str(&format!("header = {}\n", quote(header)));
         }
@@ -30,6 +30,21 @@ impl Request {
         config
     }
     pub fn send(self) -> Result<Vec<u8>> {
+        self.transfer(None)
+    }
+    pub fn upload_sample(self, dir: &std::path::Path, name: &str) -> Result<Vec<u8>> {
+        self.transfer(Some((dir, name)))
+    }
+    fn transfer(self, sample: Option<(&std::path::Path, &str)>) -> Result<Vec<u8>> {
+        let preview = self.headers.is_empty()
+            && self.body.is_none()
+            && sample.is_none()
+            && (self
+                .url
+                .starts_with("https://storage.googleapis.com/eleven-public-prod/")
+                || self
+                    .url
+                    .starts_with("https://api.us.elevenlabs.io/v1/voices/"));
         let allowed = [
             "https://openrouter.ai/",
             "https://api.elevenlabs.io/",
@@ -37,10 +52,12 @@ impl Request {
             "https://tts.api.cloud.yandex.net/",
         ]
         .iter()
-        .any(|base| self.url.starts_with(base));
+        .any(|base| self.url.starts_with(base))
+            || preview;
         #[cfg(test)]
         let allowed = allowed || self.url.starts_with("http://127.0.0.1:");
         ensure!(allowed, "Недопустимый провайдер");
+        let mut config = self.config();
         #[cfg(windows)]
         let mut cmd = Command::new(
             std::path::PathBuf::from(
@@ -56,6 +73,17 @@ impl Request {
             cmd.creation_flags(0x08000000);
         }
         const MAX: usize = 16 * 1024 * 1024;
+        if let Some((dir, name)) = sample {
+            ensure!(
+                self.body.is_none() && self.url.ends_with("/v1/voices/add"),
+                "Недопустимая загрузка"
+            );
+            cmd.current_dir(dir);
+            config.push_str(&format!(
+                "form-string = {}\nform = \"files=@sample.wav;type=audio/wav\"\n",
+                quote(&format!("name={name}"))
+            ));
+        }
         cmd.args(["--disable", "--proto", "=https"]);
         #[cfg(test)]
         if self.url.starts_with("http://127.0.0.1:") {
@@ -73,8 +101,6 @@ impl Request {
                 "16777216",
                 "--write-out",
                 "%{http_code}",
-                "--url",
-                &self.url,
                 "--config",
                 "-",
             ])
@@ -87,7 +113,7 @@ impl Request {
             .stdin
             .take()
             .context("Нет входа HTTPS")?
-            .write_all(self.config().as_bytes());
+            .write_all(config.as_bytes());
         let mut out = Vec::new();
         let received = child
             .stdout
@@ -120,7 +146,7 @@ fn unpack(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
     ensure!(bytes.len() >= 3, "Пустой ответ провайдера");
     let status = bytes.split_off(bytes.len() - 3);
     match status.as_slice() {
-        b"200" => Ok(bytes),
+        b"200" | b"201" => Ok(bytes),
         b"401" | b"403" => bail!("Провайдер отказал в доступе. Проверь ключ, регион и права."),
         b"402" => bail!("У провайдера недостаточно средств"),
         b"429" => bail!("Достигнут лимит провайдера. Автоповтора нет."),

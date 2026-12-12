@@ -5,7 +5,7 @@ const Cloud=(()=>{
   const gemini=['Kore','Puck','Zephyr','Charon','Fenrir','Leda','Orus','Aoede'];
   const standard=['george','bella','sarah','adam','alice','brian'];
   const catalog={
-    [eleven]:['eleven_v3','eleven_multilingual_v2','eleven_flash_v2_5','eleven_turbo_v2_5'].map(x=>model(x,['JBFqnCBsd6RMkjVDRZzb'])),
+    [eleven]:['eleven_v3','eleven_v4','eleven_v4_turbo','eleven_multilingual_v2','eleven_flash_v2_5','eleven_turbo_v2_5'].map(x=>model(x,['JBFqnCBsd6RMkjVDRZzb'])),
     [router]:[
       model('google/gemini-3.1-flash-tts-preview',gemini,'wav'),
       model('google/gemini-2.5-flash-tts',gemini,'wav'),
@@ -52,6 +52,7 @@ const Cloud=(()=>{
     const id=preferred||local(p);
     if(options.some(x=>x.id===id))$('cloudModel').value=id;
     $('cloudRefresh').hidden=p!==router&&p!==eleven;
+    $('audition').hidden=p!==eleven;
     $('cloudRefresh').textContent=p===router?'Каталог моделей':'Мои голоса';
     voices(voice);
   }
@@ -73,6 +74,7 @@ const Cloud=(()=>{
       $('cloudModel').onchange=()=>voices();
       $('cloudVoice').oninput=()=>{remember(current()+'/'+selected().id,$('cloudVoice').value.trim());modelStatus()};
       $('manageKeys').onclick=keys;
+      $('audition').onclick=()=>openActors();
       $('reference').addEventListener('change',pinStatus);
       $('cloudPin').onclick=()=>{
         const key=pinKey();if(!key)return;
@@ -143,5 +145,12 @@ const Cloud=(()=>{
     };
     $('modal').addEventListener('close',()=>document.querySelectorAll('.keyList input').forEach(el=>el.value=''),{once:true});
   }
-  return {current,active,settings,approve,update};
+  function useActor(id,name,modelId){
+    names.set(id,name);
+    for(const m of catalog[eleven])if(!m.voices.includes(id))m.voices.push(id);
+    $('provider').value=eleven;
+    remember(eleven+'/'+modelId,id);
+    render(modelId,id);
+  }
+  return {current,active,settings,approve,update,useActor};
 })();

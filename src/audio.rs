@@ -49,7 +49,7 @@ pub fn read(path: &Path) -> Result<Vec<i16>> {
     ensure!(!samples.is_empty(), "Пустой WAV");
     Ok(samples)
 }
-fn write(path: &Path, data: &[i16]) -> Result<()> {
+pub(crate) fn write(path: &Path, data: &[i16]) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 48000,

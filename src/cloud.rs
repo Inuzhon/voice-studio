@@ -1,10 +1,11 @@
 //! One explicitly selected cloud render per job. Only text, model and a
-//! provider-side voice ID ever leave the studio. No profile WAVs or retries.
+//! provider-side voice ID go to TTS. Casting uses a separate owner-only workflow.
 use crate::{arg, team::Author};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
+pub(crate) mod actors;
 mod transport;
 mod vault;
 use transport::Request;
@@ -171,6 +172,8 @@ fn build(provider: &str, options: &Settings, text: &str, key: &str) -> Result<Re
                 matches!(
                     model.as_str(),
                     "eleven_v3"
+                        | "eleven_v4"
+                        | "eleven_v4_turbo"
                         | "eleven_multilingual_v2"
                         | "eleven_flash_v2_5"
                         | "eleven_turbo_v2_5"

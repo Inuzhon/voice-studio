@@ -40,7 +40,7 @@ async function api(op,args={},file){
     if(!localKey&&/приглашени/i.test(msg))window.requestLogin?.(msg);
     throw Error(msg);
   }
-  if(op==='audio'||op==='compareAudio')return r.blob();
+  if(op==='audio'||op==='compareAudio'||op==='elevenPreview')return r.blob();
   if(op==='preview')return r.arrayBuffer();
   return r.json();
 }

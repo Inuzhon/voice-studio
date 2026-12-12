@@ -63,6 +63,7 @@ fn api(
         }
         "members" => access.manage(author, v),
         "provider" => cloud::manage(author, v),
+        "actors" => cloud::actors::api(st, author, v, upload),
         "live" | "liveStatus" => live::api(st, author, v),
         "review" | "save" => team::write(st, author, v, access.enabled),
         "feed" => team::feed(st, v),
@@ -386,6 +387,10 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
                 include_bytes!("../web/cloud.js").to_vec(),
             )),
             "/cloud.css" => Ok(("text/css", include_bytes!("../web/cloud.css").to_vec())),
+            "/actors.js" => Ok((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/actors.js").to_vec(),
+            )),
             "/live.css" => Ok(("text/css", include_bytes!("../web/live.css").to_vec())),
             "/live.js" => Ok((
                 "text/javascript; charset=utf-8",
@@ -442,7 +447,11 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
         ensure!(cut < 128 * 1024, "Слишком длинные параметры");
         let v: Value = serde_json::from_slice(&body[..cut])?;
         ensure!(
-            v["op"] == "importPart" || v["op"] == "record" && v["engine"] == "WAV",
+            v["op"] == "importPart"
+                || v["op"] == "record" && v["engine"] == "WAV"
+                || (author.owner()
+                    && v["op"] == "actors"
+                    && matches!(v["action"].as_str(), Some("clone" | "score"))),
             "Только импорт WAV"
         );
         (v, Some(body.split_off(cut + 1)))
@@ -450,6 +459,12 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
         (serde_json::from_slice(&body)?, None)
     };
     author.allow(&v)?;
+    if v["op"] == "elevenPreview" {
+        return Ok((
+            "audio/mpeg",
+            cloud::actors::preview(&author, arg(&v, "voice")?)?,
+        ));
+    }
     if v["op"] == "compareList" {
         let all = st.config.root.join("cast100/qwen.json");
         return Ok((

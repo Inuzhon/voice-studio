@@ -9,3 +9,18 @@
 .keyRow .heading{margin-bottom:8px}
 #cloudFields select{overflow:hidden;text-overflow:ellipsis}
 #cloudPin:not(:disabled),#usePin{color:var(--gold)}
+#audition{margin:10px 0 0;color:var(--gold)}
+dialog:has(#auditionPanel){width:min(720px,94vw)}
+#auditionPanel .audNav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.audNav button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+#auditionPanel label:not(.check){display:block;font-size:13px;margin:10px 0}
+#auditionPanel textarea{min-height:88px;margin:5px 0;resize:vertical}
+#auditionPanel .audVoice{border:1px solid var(--edge);background:var(--bg);border-radius:11px;padding:12px;margin:8px 0}
+.audVoice b{overflow-wrap:anywhere;flex:1;min-width:120px}
+.audVoice .cloudRow{align-items:center}
+#auditionPanel audio{width:100%;height:34px;margin-top:8px}
+#auditionPanel [hidden]{display:none}
+.audVoice small{color:var(--gold)}
+#audResult{overflow-wrap:anywhere;font-size:13px;line-height:1.55}
+#auditionPanel input[type=checkbox]{width:auto}
+#auditionPanel .audHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}

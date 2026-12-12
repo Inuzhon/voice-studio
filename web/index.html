@@ -5,7 +5,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffbf55'/%3E%3Cpath stroke='%23151417' stroke-width='3' d='M6 13v6M11 8v16M16 4v24M21 10v12M26 14v4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/profiles.css"><link rel="stylesheet" href="/delivery.css"><link rel="stylesheet" href="/editor.css">
 <link rel="stylesheet" href="/team.css"><link rel="stylesheet" href="/live.css">
-<link rel="stylesheet" href="/cloud.css"><script defer src="/cloud.js"></script>
+<link rel="stylesheet" href="/cloud.css"><script defer src="/cloud.js"></script><script defer src="/actors.js"></script>
 <script defer src="/app.js"></script><script defer src="/profiles.js"></script><script defer src="/delivery.js"></script><script defer src="/editor.js"></script><script defer src="/team.js"></script><script defer src="/live.js"></script></head>
 <body>
 <header>
@@ -82,6 +82,7 @@
 <label>Голос провайдера<input id="cloudVoice" list="cloudVoices" autocomplete="off" maxlength="160" placeholder="ID голоса"></label>
 <datalist id="cloudVoices"></datalist>
 <div class="cloudRow"><button id="cloudRefresh" hidden>Обновить список</button><button id="cloudPin">Закрепить</button></div>
+<button id="audition" class="wide" hidden>Кастинг · ElevenLabs</button>
 <div id="cloudNote" class="note"></div>
 </div><div class="cloudRow"><button id="usePin" hidden>Голос профиля</button><button id="dropPin" hidden>Отвязать</button></div></div>
 <label id="localEngine">Модель<select id="engine"><option>VoxCPM2</option><option>ZONOS3-Mini</option><option>Qwen3-TTS</option></select></label>
