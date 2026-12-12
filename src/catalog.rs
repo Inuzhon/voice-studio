@@ -67,6 +67,8 @@ impl Config {
 }
 #[derive(Serialize, Debug)]
 pub struct Line {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub story: Option<crate::story::Place>,
     pub id: String,
     pub wave: String,
     pub stream: String,
@@ -98,6 +100,7 @@ impl Line {
     }
 }
 pub struct Catalog {
+    pub story: crate::story::Index,
     pub rows: Vec<Line>,
     pub lookup: HashMap<String, usize>,
     pub banks: BTreeSet<String>,
@@ -153,6 +156,7 @@ impl Catalog {
                 default = Some(id.clone())
             }
             rows.push(Line {
+                story: None,
                 id,
                 status: status.into(),
                 wave: f[1].into(),
@@ -171,6 +175,7 @@ impl Catalog {
         }
         let default = default.unwrap_or(rows.first().context("Пустой каталог")?.id.clone());
         Ok(Self {
+            story: crate::story::Index::build(&mut rows)?,
             rows,
             lookup,
             banks,

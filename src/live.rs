@@ -367,6 +367,75 @@ fn change(st: &Studio, v: &Value, dir: &Path) -> Result<()> {
     }
 }
 
+// last.json is an atomic snapshot, not an event stream. Preserve only first
+// observations and never infer skipped lines from gaps in the sequence.
+#[derive(Default)]
+pub struct Heard {
+    pub order: Vec<usize>,
+    seen: HashSet<usize>,
+}
+impl Heard {
+    fn add(&mut self, index: usize) {
+        if self.seen.insert(index) {
+            self.order.push(index);
+        }
+    }
+}
+pub fn observe(st: &std::sync::Arc<Studio>) -> Result<()> {
+    let path = st.config.root.join("story-heard.txt");
+    if path.try_exists()? {
+        let contents = bounded(&path, 16 * 1024 * 1024)?;
+        let mut heard = st.heard.lock().unwrap();
+        for id in std::str::from_utf8(&contents)?.lines() {
+            if let Some(&i) = st.catalog.lookup.get(id) {
+                heard.add(i)
+            }
+        }
+    }
+    let last = st.config.root.join("live/last.json");
+    let weak = std::sync::Arc::downgrade(st);
+    std::thread::Builder::new()
+        .name("voice-history".into())
+        .spawn(move || {
+            let mut stamp = None;
+            while let Some(st) = weak.upgrade() {
+                if let Ok(modified) = last.metadata().and_then(|m| m.modified())
+                    && stamp != Some(modified)
+                {
+                    match observe_snapshot(&st, &last, &path) {
+                        Ok(()) => stamp = Some(modified),
+                        Err(err) => {
+                            eprintln!("Не удалось сохранить порядок реплик: {err}");
+                            stamp = Some(modified);
+                        }
+                    }
+                }
+                drop(st);
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        })?;
+    Ok(())
+}
+fn observe_snapshot(st: &Studio, last: &Path, path: &Path) -> Result<()> {
+    let event: Event = serde_json::from_slice(&bounded(last, 4096)?)?;
+    let Some(&i) = st.catalog.lookup.get(&event.id) else {
+        return Ok(());
+    };
+    let mut heard = st.heard.lock().unwrap();
+    if heard.seen.contains(&i) {
+        return Ok(());
+    }
+    let mut data = String::new();
+    for &index in &heard.order {
+        data.push_str(&st.catalog.rows[index].id);
+        data.push('\n');
+    }
+    data.push_str(&event.id);
+    data.push('\n');
+    atomic(path, data.as_bytes(), path.exists())?;
+    heard.add(i);
+    Ok(())
+}
 fn event(st: &Studio, path: &Path) -> Result<Value> {
     if !path.try_exists()? {
         return Ok(Value::Null);
@@ -587,6 +656,12 @@ mod tests {
         let events = api(&st, &owner, &json!({"op":"liveStatus"}))?;
         assert_eq!(events["last"]["label"], "TEST_A");
         assert_eq!(events["marked"]["id"], *other);
+        let history = root.join("story-heard.txt");
+        for name in ["last.json", "marked.json", "last.json"] {
+            observe_snapshot(&st, &live.join(name), &history)?;
+        }
+        assert_eq!(st.heard.lock().unwrap().order, [0, 1]);
+        assert_eq!(fs::read_to_string(history)?, format!("{id}\n{other}\n"));
         assert!(events.get("revision").is_none());
         let undo = json!({"op":"live","action":"remove","id":id,"revision":all["revision"]});
         let restored = api(&st, &owner, &undo)?;

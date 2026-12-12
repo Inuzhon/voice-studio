@@ -12,6 +12,7 @@ mod night;
 mod profiles;
 mod similarity;
 mod splice;
+mod story;
 mod studio;
 mod team;
 mod vox;
@@ -48,6 +49,8 @@ fn api(
     match arg(v, "op")? {
         "info" => {
             let mut info = st.info();
+            let story = &st.catalog.story;
+            info["story"] = json!({"groups":story.groups,"mapped":story.mapped,"direct":story.direct,"heard":st.heard.lock().unwrap().order.len()});
             if author.owner() {
                 info["providers"] = cloud::status();
             }
@@ -121,10 +124,33 @@ fn api(
             let filter = v["filter"].as_str().unwrap_or("single");
             let bank = v["bank"].as_str().unwrap_or("");
             let offset = v["offset"].as_u64().unwrap_or(0) as usize;
+            let chapter = v["chapter"].as_str().unwrap_or("");
+            let group = v["group"].as_str().unwrap_or("");
+            let order = v["order"].as_str().unwrap_or("catalog");
+            let chapter_number = match chapter {
+                "" | "unknown" | "mapped" => 0,
+                "1" | "2" | "3" | "4" | "5" => chapter.parse::<u8>()?,
+                _ => bail!("Неизвестная глава"),
+            };
+            let indices: Box<dyn Iterator<Item = usize> + '_> = match order {
+                "story" => Box::new(st.catalog.story.order.iter().copied()),
+                "catalog" => Box::new(0..st.catalog.rows.len()),
+                "heard" => Box::new(st.heard.lock().unwrap().order.clone().into_iter()),
+                _ => bail!("Неизвестный порядок"),
+            };
             let p = st.project.lock().unwrap();
-            let mut count = 0;
-            let mut results = Vec::new();
-            for r in &st.catalog.rows {
+            let anchor = v["anchor"].as_str().unwrap_or("");
+            let mut matches = Vec::new();
+            for index in indices {
+                let r = &st.catalog.rows[index];
+                if (chapter == "unknown" && r.story.is_some())
+                    || (chapter == "mapped" && r.story.is_none())
+                    || (chapter_number > 0 && r.story.is_none_or(|s| s.chapter != chapter_number))
+                    || (!group.is_empty() && r.story.is_none_or(|s| s.group != group))
+                    || (v["direct"] == true && r.story.is_none_or(|s| s.inferred))
+                {
+                    continue;
+                }
                 let e = if filter != "single" || !words.is_empty() {
                     p.get(&r.id)
                 } else {
@@ -159,7 +185,17 @@ fn api(
                         continue;
                     }
                 }
-                if count >= offset && results.len() < 70 {
+                matches.push(index);
+            }
+            let count = matches.len();
+            let position = st
+                .catalog
+                .lookup
+                .get(anchor)
+                .and_then(|i| matches.iter().position(|v| v == i));
+            let page_offset = position.map_or(offset, |i| i / 70 * 70);
+            let results=matches.into_iter().skip(page_offset).take(70).map(|i|{
+                    let r=&st.catalog.rows[i];
                     let e = p.get(&r.id);
                     let best = e.and_then(|x| {
                         x.takes
@@ -168,11 +204,9 @@ fn api(
                             .map(|s| s.percent())
                             .max_by(f64::total_cmp)
                     });
-                    results.push(json!({"row":r,"draft":e.map(|x|&x.draft),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best}));
-                }
-                count += 1;
-            }
-            Ok(json!({"count":count,"rows":results}))
+                    json!({"row":r,"draft":e.map(|x|&x.draft),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best})
+            }).collect::<Vec<_>>();
+            Ok(json!({"count":count,"rows":results,"offset":page_offset,"position":position}))
         }
         "line" => {
             let r = st.catalog.get(id)?;
@@ -513,6 +547,7 @@ fn main() -> Result<()> {
         return open(port);
     }
     let st = Studio::new(config)?;
+    live::observe(&st)?;
     let bind = if enabled {
         format!("0.0.0.0:{team_port}")
     } else {

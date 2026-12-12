@@ -12,8 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-const USAGE: &str =
-    "opus-index.exe [--id <24 hex>]... [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
+const USAGE: &str = "opus-index.exe [--id <24 hex>]... [--group INT_PROLO] [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
 struct Config {
     game: PathBuf,
     cli: PathBuf,
@@ -177,7 +176,7 @@ fn takes(studio: &Path, ids: &mut BTreeSet<String>) -> Result<()> {
     }
     Ok(())
 }
-fn lines(index: &Path, ids: &BTreeSet<String>) -> Result<Banks> {
+fn lines(index: &Path, ids: &BTreeSet<String>, group: Option<&str>) -> Result<Banks> {
     let reader = BufReader::new(fs::File::open(index)?);
     let mut banks = BTreeMap::new();
     let mut matched = BTreeSet::new();
@@ -200,7 +199,11 @@ fn lines(index: &Path, ids: &BTreeSet<String>) -> Result<Banks> {
         )
         .to_hex()[..24]
             .to_owned();
-        if !ids.contains(&id) {
+        // A 29-bit stream hash alone can also hit unrelated ambient speech.
+        // Bulk tracking must stay in the story archive for the selected group.
+        let grouped = f[7] == "pack/story000/story000.rpf"
+            && group.is_some_and(|g| f[1].split_once("AU_").is_some_and(|(key, _)| key == g));
+        if !ids.contains(&id) && !grouped {
             continue;
         }
         ensure!(matches!(f[7], "pack/story000/story000.rpf" | "audio.rpf"));
@@ -222,6 +225,7 @@ fn lines(index: &Path, ids: &BTreeSet<String>) -> Result<Banks> {
     if let Some(id) = ids.difference(&matched).next() {
         bail!("{id}: однозначный моно Opus не найден")
     }
+    ensure!(!banks.is_empty(), "Группа с однозначным звуком не найдена");
     Ok(banks)
 }
 fn process(c: &Config, banks: Banks, trace: bool, verify: bool) -> Result<Vec<Record>> {
@@ -364,6 +368,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mut ids = BTreeSet::new();
     let mut check = false;
+    let mut group = None;
     let (mut trace, mut verify, mut take, mut cast) = (false, false, false, false);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -372,6 +377,16 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             "--id" => add(&mut ids, &args.next().context(USAGE)?)?,
+            "--group" => {
+                let name = args.next().context(USAGE)?.to_ascii_uppercase();
+                ensure!(
+                    group.is_none()
+                        && !name.is_empty()
+                        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+                    "{USAGE}"
+                );
+                group = Some(name);
+            }
             "--check-traces" => check = true,
             "--takes" => take = true,
             "--cast100" => cast = true,
@@ -393,15 +408,15 @@ fn main() -> Result<()> {
             )?
         }
     }
-    ensure!(!ids.is_empty(), "{USAGE}");
+    ensure!(!ids.is_empty() || group.is_some(), "{USAGE}");
     let records = if check {
         ensure!(
-            !trace && !verify,
+            !trace && !verify && group.is_none(),
             "--check-traces нельзя совмещать с записью или повторным экспортом"
         );
         load_traces(&conf.out, &ids)?
     } else {
-        let banks = lines(&conf.index, &ids)?;
+        let banks = lines(&conf.index, &ids, group.as_deref())?;
         process(&conf, banks, trace, verify)?
     };
     report(&records);

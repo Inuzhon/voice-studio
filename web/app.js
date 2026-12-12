@@ -92,27 +92,73 @@ async function save(){
 for(const id of ['text','style','actor','notes'])$(id).oninput=changed;
 $('star').onclick=()=>{$('star').classList.toggle('active');changed()};
 $('restore').onclick=()=>{$('text').value=row.ru.replace(/~[^~]*~/g,' ').replace(/\s+/g,' ').trim();changed()};
+function storyPlace(s){
+  return s?(s.inferred?'≈ ':'')+'Гл. '+s.chapter+' · '+(s.group==='INT_PROLO'?'Пролог':s.group)+' · '+s.scene:'Без привязки к главе';
+}
+function storyFilters(){
+  return {order:$('storyOrder').value,chapter:$('chapter').value,group:$('mission').value,direct:$('direct').checked};
+}
+function missions(preferred=''){
+  const c=$('chapter').value,select=$('mission');
+  $('direct').disabled=c==='unknown';
+  if(c==='unknown')$('direct').checked=false;
+  const options=info.story.groups.filter(m=>(!c||c==='mapped'||String(m.chapter)===c)&&(!$('direct').checked||!m.inferred));
+  select.replaceChildren(new Option('Все миссии',''),...options.map(m=>new Option((m.inferred?'≈ ':'')+m.number+' · '+(m.group==='INT_PROLO'?'Пролог':m.group)+' · '+num(m.single),m.group)));
+  select.disabled=!options.length;
+  if(options.some(m=>m.group===preferred))select.value=preferred;
+}
 function renderList(){
   const list=$('rows'),scroll=list.scrollTop;
   list.innerHTML=rows.map(({row:r,draft:d,ready,takes})=>'<button class="row '+(r.id===row?.id?'sel':'')+'" data-id="'+r.id+'"><div class="lineMeta"><span title="'+esc(r.label)+'">'+esc(d?.actor||r.wave)+'</span>'+(d?.star?'<b class="fav">★</b>':'')+(ready?'<b class="good">✓</b>':takes?'<b class="warn">●</b>':'')+'<span>'+(r.samples?sec(r.samples):'—')+'</span></div><div class="rowText">'+esc(d?.text||clean(r.ru)||clean(r.en)||r.label)+'</div></button>').join('')||'<div class="empty">Нет подходящих реплик</div>';
   rows.forEach((v,i)=>{if(v.best!=null)list.children[i].querySelector('.lineMeta').lastElementChild.insertAdjacentHTML('beforebegin','<b class="good" title="Лучшее сходство тембра">'+num(v.best)+'%</b>')});
+  rows.forEach(({row:r},i)=>{
+    const tag=document.createElement('span');
+    tag.className='storyMark'+(!r.story||r.story.inferred?' guess':'');
+    tag.textContent=(offset+i+1)+' · '+storyPlace(r.story);
+    tag.title=tag.textContent;
+    list.children[i].prepend(tag);
+  });
+  const mode=$('storyOrder').value;
+  $('storyHint').textContent=mode==='heard'?'Первые распознавания в игре. Учитываются только отслеживаемые реплики.':mode==='story'?'Порядок сцен примерный. ≈ Глава определена по сокращению.':'Исходный порядок каталога. ≈ Предполагаемая глава.';
+  if(!rows.length&&mode==='heard')list.firstElementChild.textContent='Пока нет совпадений. Запусти Play-Voice.cmd с открытой студией и проверь фильтры.';
   list.scrollTop=scroll;
   $('count').textContent=num(total);$('page').textContent=total?num(offset+1)+'–'+num(offset+rows.length)+' из '+num(total):'0';
   $('prev').disabled=!offset;$('next').disabled=offset+rows.length>=total;
 }
-async function search(reset=true){
+async function search(reset=true,focusRow='',anchor=''){
   if(reset)offset=0;
   const key=++request;
-  const result=await api('list',{query:$('query').value,bank:$('bank').value,filter:$('filter').value,offset});
+  const result=await api('list',{...storyFilters(),query:$('query').value,bank:$('bank').value,filter:$('filter').value,offset,anchor});
   if(key!==request)return;
-  rows=result.rows;total=result.count;renderList();$('rows').scrollTop=0;
+  rows=result.rows;total=result.count;offset=result.offset;renderList();$('rows').scrollTop=0;
+  localStorage.setItem('voiceStory',JSON.stringify(storyFilters()));
+  if(focusRow&&rows.length){
+    const next=rows.find(x=>x.row.id===anchor)||(focusRow==='last'?rows.at(-1):rows[0]);
+    if(next.row.id!==row?.id)await select(next.row.id);
+    $('rows').querySelector('.sel')?.scrollIntoView({block:'nearest'});
+  }
 }
+$('beginStory').onclick=()=>{
+  clearTimeout(queryTimer);
+  $('storyOrder').value='story';$('chapter').value='1';$('direct').checked=false;missions();
+  $('filter').value='single';$('query').value='';$('bank').value='';
+  return search(true,'first');
+};
+$('chapter').onchange=()=>{missions();return search(true,'first')};
+$('direct').onchange=()=>{missions($('mission').value);return search(true,'first')};
+$('mission').onchange=()=>search(true,'first');
+$('storyOrder').onchange=()=>{
+  if($('storyOrder').value==='heard'){
+    $('chapter').value='';$('direct').checked=false;missions();$('query').value='';$('bank').value='';$('filter').value='single';
+  }
+  return search(true,'first');
+};
 $('rows').onclick=e=>{const el=e.target.closest('[data-id]');if(el)select(el.dataset.id)};
 $('query').oninput=()=>{clearTimeout(queryTimer);queryTimer=setTimeout(()=>search(),190)};
 $('bank').onchange=$('filter').onchange=()=>search();
-$('prev').onclick=()=>{offset=Math.max(0,offset-70);search(false)};
-$('next').onclick=()=>{offset+=70;search(false)};
-$('context').onclick=()=>{$('query').value=row.selector;$('filter').value='single';$('bank').value='';search()};
+$('prev').onclick=()=>{offset=Math.max(0,offset-70);return search(false,'first')};
+$('next').onclick=()=>{offset+=70;return search(false,'first')};
+$('context').onclick=()=>{$('chapter').value='';$('direct').checked=false;missions();$('storyOrder').value='catalog';$('query').value=row.selector;$('filter').value='single';$('bank').value='';search()};
 async function select(id){
   const key=++view;
   let data;
@@ -130,7 +176,8 @@ async function select(id){
   $('reloadLine').hidden=true;
   localStorage.setItem('line',row.id);
   $('lineTitle').textContent=row.label||row.wave;
-  $('scene').textContent=(row.bank.replace('audio/sfx/story000.','')||'Без банка').toUpperCase()+'   /   '+row.stream;
+  $('scene').textContent=storyPlace(row.story)+'   /   '+row.stream;
+  $('scene').title=(row.bank||'Без банка')+' · '+storyPlace(row.story);
   $('english').textContent=row.en||'Нет английского текста';
   $('star').classList.toggle('active',entry.draft.star);
   styles={style:entry.draft.style||'',zonos_style:entry.draft.zonos_style||''};
@@ -165,7 +212,9 @@ $('engine').onchange=()=>{$('style').value=styles[styleKey()]||'';modelStatus()}
 $('chips').innerHTML=['Спокойно','Шёпот','Злость','Радость','Грусть','Страх'].map(s=>'<button>'+s+'</button>').join('');
 $('chips').onclick=e=>{if(e.target.tagName==='BUTTON'){$('style').value=e.target.textContent;changed()}};
 async function refreshInfo(){
+  const heard=info?.story?.heard;
   info=await api('info');
+  if(heard!=null&&info.story.heard!==heard&&$('storyOrder').value==='heard')await search(false);
   $('panelBtn').hidden=!info.comparison;
   window.teamControls?.();
   const accepted=Object.values(info.packages).reduce((a,b)=>a+b,0);
@@ -461,6 +510,8 @@ document.addEventListener('keydown',e=>{
     let i=rows.findIndex(x=>x.row.id===row.id);
     i=i<0?0:i+(e.key==='ArrowDown'?1:-1);
     if(rows[i])select(rows[i].row.id).then(()=>$('rows').children[i]?.scrollIntoView({block:'nearest'}));
+    else if(i<0&&offset>0){offset=Math.max(0,offset-70);search(false,'last')}
+    else if(i>=rows.length&&offset+rows.length<total){offset+=70;search(false,'first')}
   }
 });
 let pollTimer;
@@ -469,11 +520,12 @@ async function boot(){
   await refreshInfo();
   await refreshVoices();
   for(const b of info.banks)$('bank').add(new Option(b.replace('audio/sfx/story000.',''),b));
-  let id=localStorage.getItem('line')||info.initial;
-  try{await select(id)}catch(e){if(id===info.initial)throw e;await select(info.initial)}
-  if(row.selector)$('query').value=row.label.replace(/_\d+$/,'');
-  await search();
-  if(!rows.some(x=>x.row.id===row.id)){$('query').value=row.label;$('filter').value=row.status==='single'?'single':'all';await search()}
+  let saved;
+  try{saved=JSON.parse(localStorage.getItem('voiceStory'))}catch{}
+  $('storyOrder').value=saved?.order||'story';$('chapter').value=saved?.chapter||'';
+  $('direct').checked=!!saved?.direct;missions(saved?.group);
+  await search(true,'first',saved?localStorage.getItem('line')||'':'');
+  if(!row)await select(info.initial);
   $('rows').querySelector('.sel')?.scrollIntoView({block:'nearest'});
   await poll();pollTimer=setInterval(poll,1200);
 }
@@ -532,7 +584,7 @@ $('batch').onclick=async()=>{
       '<p class="note">Завершаем после круга, в котором хотя бы одна проба прошла оба порога и GigaAM подтвердил слова. 0 баллов запускает все круги. Каждая следующая проба меняет начальное число ZONOS3-Mini. У VoxCPM2 новый вариант при каждом запуске. Все варианты остаются черновиками.</p></div>'+
     '<h3>Реплики текущей страницы</h3><p class="note">Образец · '+esc($('reference').selectedOptions[0]?.textContent)+'<br>Используются текст и подача каждой реплики. Параметры подгонки общие. В очередь помещается до 100 заданий.</p>'+
     '<div class="pair"><button id="emptyOnly">Без дублей</button><button id="clearAll">Снять все</button></div><div id="series"></div><button class="primary wide" id="enqueue">В очередь</button>');
-  const candidates=[{row,draft:draft(),takes:entry.takes.length},...rows.filter(x=>x.row.id!==row.id)].filter(x=>x.row.status==='single'&&(x.draft?.text??clean(x.row.ru)).trim());
+  const candidates=rows.map(x=>x.row.id===row.id?{row,draft:draft(),takes:entry.takes.length}:x).filter(x=>x.row.status==='single'&&(x.draft?.text??clean(x.row.ru)).trim());
   $('series').innerHTML=candidates.map((x,i)=>'<label class="check"><input class="batchLine" type="checkbox" value="'+i+'" '+(x.row.id===row.id?'checked':'')+'><span><span class="mono muted">'+esc(x.row.wave)+' · '+sec(x.row.samples)+'</span><br>'+esc(x.draft?.text??clean(x.row.ru))+'</span></label>').join('')||'<p>Нет доступных реплик с текстом</p>';
   const all=selector=>Array.from(document.querySelectorAll(selector));
   const checked=()=>all('.batchLine:checked').map(el=>candidates[+el.value]);
