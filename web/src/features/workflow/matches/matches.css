@@ -1,0 +1,28 @@
+.wf-matches {
+  display: grid;
+  gap: 6px;
+  max-height: 52dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.wf .wf-match {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  line-height: 1.5;
+}
+.wf-match > span:last-child {
+  text-align: right;
+}
+.wf-match small {
+  display: block;
+}
+@media (max-width: 580px) {
+  .wf .wf-match {
+    grid-template-columns: auto 1fr;
+  }
+  .wf-match > span:first-of-type {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

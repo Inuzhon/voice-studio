@@ -1,0 +1,176 @@
+.wf {
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.wf p,
+.wf small {
+  margin: 0;
+  line-height: 1.55;
+}
+.wf small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.wf p {
+  white-space: pre-wrap;
+}
+.wf [role='alert'] {
+  color: var(--danger);
+}
+.wf code {
+  display: block;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+}
+.wf-list,
+.wf-card,
+.wf-field,
+.wf-diff,
+.wf-misses {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+.wf-list {
+  gap: 14px;
+}
+.wf-field {
+  color: var(--muted);
+  font-size: 12px;
+}
+.wf :is(input:not([type='checkbox']), textarea, select) {
+  appearance: auto;
+  width: 100%;
+  max-width: 100%;
+  color: var(--text);
+  font-size: 13px;
+  min-width: 0;
+}
+.wf-card {
+  padding: 13px;
+  border-radius: 10px;
+  text-align: left;
+  align-items: stretch;
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.wf-card strong {
+  line-height: 1.4;
+}
+.wf button.wf-card {
+  cursor: pointer;
+  white-space: normal;
+  color: var(--text);
+  font-size: inherit;
+  height: auto;
+  width: 100%;
+}
+.wf button.wf-card:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.wf button.wf-card:not(:disabled):hover {
+  border-color: var(--accent);
+}
+.wf .btn {
+  white-space: normal;
+  max-width: 100%;
+  min-height: 31px;
+  height: auto;
+}
+.wf .btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.wf-between,
+.wf-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.wf-between {
+  justify-content: space-between;
+}
+.wf-actions:empty {
+  display: none;
+}
+.wf-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.wf-check input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.wf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
+  gap: 10px;
+}
+.wf-grid:has(> article) {
+  grid-template-columns: repeat(auto-fit, minmax(min(284px, 100%), 1fr));
+}
+.wf-diff {
+  gap: 4px;
+  white-space: pre-wrap;
+}
+.wf-diff del,
+.wf-diff ins {
+  padding: 6px 10px;
+  border-left: 2px solid currentColor;
+  line-height: 1.55;
+  color: var(--danger);
+  background: var(--panel);
+}
+.wf-diff ins {
+  color: var(--good);
+  text-decoration: none;
+}
+.wf details {
+  padding-block: 10px;
+  border-block: 1px solid var(--line);
+}
+.wf summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 600;
+}
+.wf details > * + * {
+  margin-top: 10px;
+}
+.wf-misses {
+  max-height: 40dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.wf-listen {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  padding-block: 10px;
+  border-block: 1px solid var(--line);
+}
+.wf-listen audio {
+  height: 34px;
+  min-width: min(230px, 100%);
+  flex: 1;
+}
+.wf-listen small {
+  flex: 1;
+}
