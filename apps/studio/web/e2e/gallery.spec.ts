@@ -1,5 +1,23 @@
 import { expect, test } from '@playwright/test'
 
+test('выбор сюжетного персонажа и переход к его миссии', async ({ page }) => {
+  const name = process.env.STUDIO_STORY_ACTOR
+  const mission = process.env.STUDIO_STORY_GROUP
+  test.skip(!process.env.STUDIO_URL || !name || !mission, 'Нужна студия с сюжетным профилем')
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Галерея голосов' }).click()
+  const gallery = page.getByRole('dialog', { name: 'Галерея голосов' })
+  await expect(gallery.locator('optgroup[label="Главные"] option').first()).toBeAttached()
+  await expect(gallery.locator('optgroup[label="Сюжетные"]')).toContainText(name!)
+  await gallery.getByLabel(/Голоса в галерее/).selectOption(name!)
+  await gallery.getByLabel(/Миссии персонажа/).selectOption(mission!)
+  await expect(gallery.locator('.wf-misses .wf-card').first()).toContainText(mission!)
+  await page.screenshot({ path: test.info().outputPath('story.png') })
+  await gallery.getByRole('button', { name: 'В каталог' }).click()
+  await expect(page.getByLabel('Голос персонажа', { exact: true })).toHaveValue(name!)
+  await expect(page.getByLabel('Миссия', { exact: true })).toHaveValue(mission!)
+})
+
 test('назначение оригинала, эталон, фильтры и снятие назначения', async ({ page }) => {
   const label = process.env.STUDIO_GALLERY_TEST_LINE
   test.skip(

@@ -8,7 +8,15 @@ import { useSample } from '@/features/generation/hooks'
 import { useQuery } from './shared/useQuery'
 import { goToLine, useTask } from './shared/useTask'
 
-type Catalog = { voices: Roster; speaker: Speaker | null; reference: boolean; analyzed: number }
+type Role = { lead: boolean; slug: string; eleven: boolean; missions: Record<string, [number, number]> }
+type Catalog = {
+  voices: Roster
+  speaker: Speaker | null
+  reference: boolean
+  analyzed: number
+  cast: Record<string, Role>
+}
+const tier = (role?: Role) => (role?.lead ? 'Главные' : role?.slug ? 'Сюжетные' : 'Остальные')
 const describe = (s?: Speaker | null) => {
   if (!s) return 'Голос ещё не определён'
   if (s.source === 'assigned') return 'Назначено вручную · ' + s.name
@@ -31,6 +39,8 @@ export function Gallery() {
   const actor = useStudio((s) => s.draft.actor.trim())
   const edit = useStudio((s) => s.info?.team.me.role !== 'reviewer' && !s.entry?.conflict)
   const rows = useStudio((s) => s.rows)
+  const groups = useStudio((s) => s.info?.story.groups)
+  const [mission, setMission] = useState('')
   const [job, setJob] = useState('')
   const task = useStudio((s) => s.jobs.find((j) => j.key === job))
   const [name, pick] = useState('')
@@ -58,6 +68,8 @@ export function Gallery() {
   const names = Object.keys(data?.voices ?? {})
   const chosen = name || data?.speaker?.name || actor || names[0] || ''
   const stats = data?.voices[chosen]
+  const role = data?.cast?.[chosen]
+  const missions = groups?.filter((g) => role?.missions[g.group]) ?? []
   const lines = useQuery(
     useCallback(
       () =>
@@ -67,16 +79,18 @@ export function Gallery() {
               filter: 'all',
               hidden: true,
               voice: chosen,
+              group: mission,
               voiceKind: kind,
               offset,
             })
           : Promise.resolve({ rows: [], count: 0 }),
-      [chosen, kind, offset, revision, phase],
+      [chosen, kind, offset, revision, phase, mission],
     ),
   )
   const select = (value: string) => {
     stop()
     pick(value)
+    setMission('')
     move(0)
     filter('')
     type('')
@@ -217,15 +231,52 @@ export function Gallery() {
             Голоса в галерее · {names.length}
             <select value={chosen} onChange={(e) => select(e.target.value)}>
               {!stats && <option value={chosen}>{chosen || 'Назначь первого персонажа'}</option>}
-              {names.map((n) => (
-                <option key={n}>{n}</option>
-              ))}
+              {['Главные', 'Сюжетные', 'Остальные'].map((title) => {
+                const list = names.filter((n) => tier(data?.cast?.[n]) === title)
+                return list.length ? (
+                  <optgroup key={title} label={title}>
+                    {list.map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                  </optgroup>
+                ) : null
+              })}
             </select>
           </label>
           {stats && (
             <small>
               Вручную · {stats.assigned}　Эталоны · {stats.examples}　Вероятные · {stats.guessed}
             </small>
+          )}
+          {role?.slug && (
+            <small>
+              {role.lead ? 'Главная роль' : 'Сюжетная роль'} · {role.slug} ·{' '}
+              {role.eleven ? 'Есть квитанция ElevenLabs' : 'Локальный профиль'}
+            </small>
+          )}
+          {(missions.length > 0 || mission) && (
+            <label className="wf-field">
+              Миссии персонажа · {missions.length}
+              <select
+                value={mission}
+                onChange={(e) => {
+                  setMission(e.target.value)
+                  move(0)
+                  filter('')
+                }}
+              >
+                <option value="">Все фразы, включая внесюжетные</option>
+                {missions.map((g) => {
+                  const [known, guessed] = role!.missions[g.group]
+                  return (
+                    <option key={g.group} value={g.group}>
+                      {g.inferred ? '≈ ' : ''}Гл. {g.chapter} · №{g.number} · {g.group} · {known}{' '}
+                      привязано{guessed ? ' / ≈ ' + guessed : ''}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
           )}
           <div className="wf-actions">
             {Object.entries({
@@ -271,7 +322,12 @@ export function Gallery() {
               onClick={() =>
                 run(async () => {
                   const state = useStudio.getState()
-                  await state.search({ ...defaults, voice: chosen, voiceKind: kind }, 0, '', 'first')
+                  await state.search(
+                    { ...defaults, voice: chosen, voiceKind: kind, group: mission },
+                    0,
+                    '',
+                    'first',
+                  )
                   state.setDialog(null)
                 })
               }
@@ -294,6 +350,13 @@ export function Gallery() {
               <small>
                 {speaker?.reference ? '◆ ' : ''}
                 {describe(speaker)} · {r.label || r.wave}
+                {r.story &&
+                  ' · ' +
+                    (r.story.inferred ? '≈ ' : '') +
+                    'Гл. ' +
+                    r.story.chapter +
+                    ' · №' +
+                    r.story.number}
                 {hidden ? ' · Скрыта' : ''}
               </small>
               {clean(r.ru || r.en) || 'Без текста'}
