@@ -1,3 +1,4 @@
+mod acting;
 mod cloud;
 mod comparison;
 mod editor;
@@ -605,6 +606,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let config = Config::load()?;
+    if std::env::args().nth(1).as_deref() == Some("--acting") {
+        return acting::run(
+            Studio::for_cli(config)?.as_ref(),
+            &std::env::args().skip(2).collect::<Vec<_>>(),
+        );
+    }
     if std::env::args().nth(1).as_deref() == Some("--story-cast") {
         return story_cast::run(
             Studio::for_cli(config)?.as_ref(),

@@ -46,6 +46,18 @@ pub fn compare(original: &Path, ready: &Path) -> Result<Delivery> {
     ensure!(n == b.len(), "Для оценки подачи нужны дорожки одной длины");
     Ok(pair(first, analyse(&b), n))
 }
+/// Compare natural speech without retiming it. The two contours are normalized
+/// to the phrase length. Timing uses the original wall clock including tails.
+pub fn compare_raw(original: &Path, raw: &Path) -> Result<Delivery> {
+    let a = voice_core::audio::read(original)?;
+    let b = voice_core::audio::read(raw)?;
+    let mut left = analyse(&a);
+    let mut right = analyse(&b);
+    let n = a.len().max(b.len());
+    left.active.resize(n.div_ceil(HOP), false);
+    right.active.resize(n.div_ceil(HOP), false);
+    Ok(pair(left, right, n))
+}
 
 struct Analysis {
     profile: Profile,

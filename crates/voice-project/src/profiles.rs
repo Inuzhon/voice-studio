@@ -371,6 +371,17 @@ fn score(p: &Profile, all: &[Profile], vector: &[f64], hash: &str, ms: usize) ->
 }
 
 /// Compare against a pinned revision while using the latest competing voices.
+/// Fast comparison to the exact synthesis profile, without recalibrating the roster.
+pub fn center_similarity(root: &Path, voice: &str, wav: &Path) -> Result<f64> {
+    let p = load(root, voice)?;
+    let (v, _, hash) = similarity::embedding(root, wav)?;
+    let vector = unit(v.into_iter().map(f64::from).collect())?;
+    let target = match p.samples.iter().position(|s| s.hash == hash) {
+        Some(i) => center(&p.samples, Some(i))?,
+        None => p.center,
+    };
+    Ok(pct(cos(&vector, &target)))
+}
 pub fn assess(root: &Path, voice: &str, wav: &Path) -> Result<Match> {
     let key = voice
         .strip_prefix("profile:")

@@ -1,0 +1,154 @@
+//! Offline direction library and metered, opt-in ElevenLabs comparisons.
+use crate::{
+    catalog::Draft,
+    emotion,
+    story_cast::{roster, valid_role},
+    studio::Studio,
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::Path,
+};
+use voice_analysis::emotion::top;
+mod batch;
+mod measure;
+mod report;
+use batch::{plan, render};
+
+fn save(path: &Path, value: &impl Serialize) -> Result<()> {
+    let tmp = tempfile::NamedTempFile::new_in(path.parent().context("Нет папки")?)?;
+    serde_json::to_writer_pretty(tmp.as_file(), value)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+#[derive(Clone, Deserialize, Serialize)]
+struct Cue {
+    role: String,
+    name: String,
+    id: String,
+    label: String,
+    text: String,
+    ms: u32,
+    source: String,
+    similarity: Option<f64>,
+    mood: String,
+    confidence: f64,
+    tag: String,
+    distribution: Value,
+}
+fn collect(st: &Studio, dir: &Path, focus: &str) -> Result<()> {
+    ensure!(
+        !dir.join("plan.json").try_exists()?,
+        "Для повторного отбора создай новую подборку"
+    );
+    let project = st.project.lock().unwrap();
+    let view = st.speakers.lock().unwrap().view(&project);
+    drop(project);
+    let roles = roster(st, &view)?;
+    let mut cues = Vec::new();
+    let mut sorted: Vec<_> = roles.as_object().context("Нет ролей")?.iter().collect();
+    sorted.sort_by_key(|(_, r)| r["slug"] != focus);
+    for (name, r) in sorted {
+        let role = r["slug"].as_str().unwrap_or("");
+        if !valid_role(role) {
+            continue;
+        }
+        let mut candidates = vec![];
+        for (id, s) in &view.labels {
+            if &s.name != name
+                || s.percent.is_some_and(|p| p < 68.)
+                || s.margin.is_some_and(|p| p < 12.)
+            {
+                continue;
+            }
+            let row = st.catalog.get(id)?;
+            let text = Draft::new(row).text;
+            let len = text.chars().count();
+            if !(12..=83).contains(&len)
+                || !(60000..=408000).contains(&row.samples)
+                || text.contains(['[', ']', '~'])
+                || text.contains(|c: char| c.is_ascii_digit())
+                || !text.chars().any(|c| ('А'..='я').contains(&c))
+                || text.split_whitespace().count() < 3
+            {
+                continue;
+            }
+            let scene = if row.story.is_some() { 0 } else { 1 };
+            let quality = s.percent.unwrap_or(84.);
+            let weight = len.abs_diff(33) as i32 + (85. - quality) as i32 + scene * 6;
+            candidates.push((weight, id, s, row, text));
+        }
+        candidates.sort_by_key(|c| (c.0, c.1));
+        let mut seen = HashSet::new();
+        let start = cues.len();
+        for (_, id, s, row, text) in candidates {
+            if !seen.insert(text.to_lowercase()) {
+                continue;
+            }
+            let data = emotion::inspect(st, id)?;
+            let distribution = data["scores"].clone();
+            let (mood, confidence) = top(&distribution)?;
+            let mut tag = data["tag"].as_str().unwrap_or("").to_string();
+            if tag.is_empty() {
+                tag = if text.ends_with('?') {
+                    "curious"
+                } else if text.ends_with('!') {
+                    "urgent"
+                } else {
+                    "calm"
+                }
+                .into();
+            }
+            cues.push(Cue {
+                role: role.to_owned(),
+                name: name.clone(),
+                id: id.clone(),
+                label: row.label.clone(),
+                text,
+                ms: row.samples / 48,
+                source: s.source.into(),
+                similarity: s.percent,
+                mood: mood.into(),
+                confidence,
+                tag,
+                distribution,
+            });
+            if cues.len() - start >= if role == focus { 108 } else { 35 } {
+                break;
+            }
+        }
+        println!("{role} · {}", cues.len() - start);
+        save(&dir.join("collection.json"), &cues)?;
+    }
+    Ok(())
+}
+pub fn run(st: &Studio, args: &[String]) -> Result<()> {
+    let key = args.first().context("--acting <подборка> <действие>")?;
+    ensure!(valid_role(key), "Недопустимое имя подборки");
+    let dir = st.config.root.join("acting").join(key);
+    fs::create_dir_all(&dir)?;
+    if let [cmd, shard, total] = &args[1..]
+        && cmd == "measure"
+    {
+        return measure::run(st, &dir, shard.parse()?, total.parse()?);
+    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("session.lock"))?;
+    lock.try_lock().context("Подборка занята")?;
+    match &args[1..] {
+        [cmd] if cmd == "report" => report::run(st, &dir),
+        [cmd, focus] if cmd == "plan" => plan(st, &dir, focus),
+        [cmd, cap, n, workers, confirm] if cmd == "render" && confirm == "--confirmed" => {
+            render(st, &dir, cap.parse()?, n.parse()?, workers.parse()?)
+        }
+        [cmd, focus] if cmd == "scan" => collect(st, &dir, focus),
+        _ => bail!("Укажи действие"),
+    }
+}

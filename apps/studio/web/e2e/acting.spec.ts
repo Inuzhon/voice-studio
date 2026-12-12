@@ -1,0 +1,38 @@
+import { test, expect } from '@playwright/test'
+
+test('локальные пробы воспроизводятся без подключения к студии', async ({ page }) => {
+  const url = process.env.STUDIO_REPORT
+  test.skip(!url, 'Нужна готовая локальная подборка')
+  const errors: string[] = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  await page.addInitScript(() => {
+    document.addEventListener(
+      'play',
+      (event) => {
+        if (event.target instanceof HTMLAudioElement) event.target.muted = true
+      },
+      true,
+    )
+  })
+  await page.goto(url!)
+  const audio = page.locator('audio')
+  await expect(page.locator('article')).toHaveCount(5)
+  await expect(page.locator('[data-take]')).toHaveCount(10)
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.muted = true
+  })
+  for (const selector of ['#orig', '[data-take="0-0"]', '[data-take="4-1"]']) {
+    await page.locator(selector).click()
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0)
+    await expect(page.locator('.playing')).toHaveCount(1)
+    await audio.evaluate((el: HTMLAudioElement) => el.pause())
+  }
+  await page.locator('#filter').selectOption({ index: 1 })
+  await expect(page.locator('#list button').first()).toBeVisible()
+  await page.locator('#tested').uncheck()
+  await page.locator('#search').fill('zzzz12345')
+  await expect(page.locator('#detail')).toContainText('Нет совпадений')
+  await page.locator('#actor').selectOption({ index: 1 })
+  await expect(page.locator('#orig')).toBeVisible()
+  expect(errors).toEqual([])
+})

@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Пробы голосов · Voice Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      max-width: 1280px;
+      padding: 36px 26px;
+      background: #111517;
+      color: #edf2f2;
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+      color-scheme: dark;
+    }
+    small,
+    footer,
+    p {
+      color: #a7b5be;
+    }
+    small {
+      display: block;
+      font-size: 13px;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0 0 12px;
+    }
+    h1 {
+      font-size: clamp(25px, 4vw, 36px);
+      letter-spacing: -0.03em;
+    }
+    header,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+      margin-bottom: 22px;
+    }
+    header b,
+    em {
+      font-style: normal;
+      color: #66dfbe;
+    }
+    section,
+    aside,
+    details {
+      background: #1b2125;
+      padding: 20px;
+      border: 1px solid #2a3338;
+      border-radius: 16px;
+      margin-bottom: 18px;
+      min-width: 0;
+    }
+    button,
+    input,
+    select {
+      background: #293136;
+      border: 1px solid #384349;
+      border-radius: 8px;
+      font: inherit;
+      color: inherit;
+      padding: 9px 13px;
+      max-width: 100%;
+    }
+    button,
+    select,
+    summary {
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      border-color: #78cdbd;
+    }
+    button.on {
+      border-color: #62d3b6;
+      background: #203d39;
+    }
+    button.playing {
+      background: #f7d27a;
+      color: #161915;
+    }
+    button.playing small {
+      color: inherit;
+    }
+    select#actor {
+      font-size: 19px;
+      font-weight: 650;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    th,
+    td {
+      text-align: right;
+      font-size: 14px;
+      padding: 9px 12px;
+      border-bottom: 1px solid #30393e;
+    }
+    th:first-child,
+    td:first-child {
+      text-align: left;
+    }
+    th {
+      font-weight: 500;
+      color: #a6b6bf;
+    }
+    tbody tr:first-child,
+    .gold {
+      color: #f7d27a;
+    }
+    .scroll {
+      overflow: auto;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(265px, 0.7fr) minmax(0, 1.8fr);
+      gap: 18px;
+    }
+    aside {
+      padding: 14px;
+    }
+    aside button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      margin-top: 8px;
+      border-color: #2d373e;
+    }
+    #list {
+      max-height: 740px;
+      overflow: auto;
+    }
+    #list small {
+      margin-bottom: 4px;
+    }
+    aside input {
+      width: 100%;
+      margin-top: 12px;
+    }
+    #detail {
+      overflow-wrap: anywhere;
+    }
+    #now {
+      margin: 14px 0;
+      min-height: 44px;
+    }
+    article {
+      border-top: 1px solid #344046;
+      padding: 12px 0;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 10px;
+      align-items: center;
+    }
+    article button {
+      font-size: 14px;
+    }
+    article small {
+      font-size: 12px;
+    }
+    #ranking {
+      margin-top: 12px;
+    }
+    audio {
+      width: 100%;
+      height: 40px;
+    }
+    footer {
+      margin-top: 16px;
+    }
+    details p {
+      max-width: 92ch;
+      margin-top: 12px;
+    }
+    #filter {
+      margin-bottom: 10px;
+    }
+    label {
+      cursor: pointer;
+    }
+    @media (max-width: 800px) {
+      body {
+        padding: 14px;
+      }
+      main {
+        display: block;
+      }
+      #list {
+        max-height: 230px;
+      }
+      section {
+        padding: 13px;
+      }
+      article {
+        grid-template-columns: 1fr 1fr;
+      }
+      article div {
+        grid-column: span 2;
+      }
+      th,
+      td {
+        font-size: 13px;
+        padding: 8px;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <b>VOICE STUDIO　 /　 ELEVEN v4</b>
+      <h1>Пробы голосов</h1>
+      <small id="totals"></small>
+    </div>
+    <select id="actor" aria-label="Персонаж"></select>
+  </header>
+  <section>
+    <div class="row">
+      <h2 id="title"></h2>
+      <select id="filter" aria-label="Подача"></select>
+    </div>
+    <p id="subtitle"></p>
+    <div id="ranking" class="scroll"></div>
+  </section>
+  <main>
+    <aside>
+      <label><input type="checkbox" id="tested" checked /> Только с русскими пробами</label>
+      <input id="search" type="search" placeholder="Поиск по тексту или коду" aria-label="Поиск" />
+      <p id="count"></p>
+      <div id="list"></div>
+    </aside>
+    <section id="detail"></section>
+  </main>
+  <details>
+    <summary>Как читать сравнение</summary>
+    <p>
+      Первая цифра — стабильность, вторая — сходство. Вариант «Без подсказки» получает только текст. У
+      остальных перед текстом стоит пометка в квадратных скобках. В каждом режиме два запуска с разными
+      значениями seed. Для сравнения влияния пометки смотри две строки 50 / 95.
+    </p>
+    <p>
+      Баллы служат для сортировки. Веса в общей оценке — 25% за близость к профилю, по 15% за близость к
+      конкретному оригиналу, сходство двух повторов и эмоцию, по 10% за мелодику и громкость, совпадение
+      слов и длительность активной речи. Сначала усредняем два повтора, затем фразы. Победы — число
+      фраз, на которых режим получил высший балл.
+    </p>
+    <p>
+      Три голосовые оценки — косинусное сходство WeSpeaker × 100. Эмоция — пересечение распределений
+      emotion2vec+ по коэффициенту Бхаттачарьи. Слова — совпадение с расшифровкой GigaAM, включая ошибки
+      самого распознавания. Δ мс — среднее абсолютное расхождение полной длины записи. Все числа служат
+      ориентиром для прослушивания. На одной-трёх репликах и при разрыве менее двух баллов вывод
+      предварительный.
+    </p>
+    <p>
+      В списке указана режиссёрская подсказка, а у оригинала — оценка эмоции локальной моделью. Они
+      могут различаться. Принадлежность реплик с пометкой «авто» стоит проверить на слух. Пробы
+      воспроизводятся в исходном темпе, без подгонки под игру.
+    </p>
+  </details>
+  <footer>
+    Локальная подборка · Прослушивание не расходует кредиты. Дубли для игры остаются без изменений.
+  </footer>
+  <script>
+    const data = ACTING_JSON,
+      { summary: s, cues, lines } = data
+    const $ = (id) => document.getElementById(id),
+      esc = (x) =>
+        String(x)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;'),
+      f = (n) => n.toFixed(1),
+      names = {
+        base: 'Базовый',
+        match: 'Сходство',
+        express: 'Свободный',
+        steady: 'Стабильный',
+        plain: 'Без подсказки',
+      },
+      tags = {
+        calm: 'Спокойствие',
+        neutral: 'Нейтрально',
+        angry: 'Злость',
+        sad: 'Грусть',
+        happy: 'Радость',
+        surprised: 'Удивление',
+        curious: 'Интерес',
+        shouts: 'Крик',
+        disgusted: 'Отвращение',
+        nervous: 'Нервозность',
+        urgent: 'Срочность',
+        panicked: 'Паника',
+        playful: 'Игриво',
+        relieved: 'Облегчение',
+        stern: 'Строго',
+        sarcastic: 'Сарказм',
+        impatient: 'Нетерпение',
+        excited: 'Восторг',
+        fearful: 'Страх',
+        other: 'Другое',
+      }
+    const mood = (k) => esc(tags[k] || k),
+      option = (label, value) => new Option(label, value),
+      mode = (p) => names[p.mode] + ' · ' + p.stability + ' / ' + p.similarity
+    let actor, current, player
+    $('totals').textContent =
+      cues.length +
+      ' оригинала · ' +
+      s.actors.length +
+      ' персонажей · ' +
+      s.trials +
+      ' русских дублей · ' +
+      s.credits.toLocaleString('ru') +
+      ' кредитов'
+    for (const a of s.actors) $('actor').add(option(a.name + ' · ' + a.originals, a.role))
+    function choose() {
+      actor = s.actors.find((a) => a.role === $('actor').value)
+      const list = cues.filter((c) => c.role === actor.role)
+      $('filter').replaceChildren(option('Вся подборка', ''))
+      for (const t of new Set(list.map((c) => c.tag)))
+        $('filter').add(option((tags[t] || t) + ' · ' + list.filter((c) => c.tag === t).length, t))
+      $('tested').checked = !!actor.count
+      $('search').value = ''
+      draw()
+    }
+    function draw() {
+      const t = $('filter').value,
+        q = $('search').value.toLowerCase(),
+        r = t ? actor.tags[t] || [] : actor.ranking
+      $('title').textContent = actor.name
+      $('subtitle').textContent = r.length
+        ? r[0].n +
+          ' фраз · По общей оценке лидирует «' +
+          mode(r[0]) +
+          '». Отрыв ' +
+          f(r[0].grade.score - r[1].grade.score) +
+          ' б.' +
+          (r[0].n <= 3 || r[0].grade.score - r[1].grade.score < 2 ? ' Вывод предварительный.' : '')
+        : 'Для этой подборки доступны только оригиналы.'
+      $('ranking').innerHTML = !r.length
+        ? ''
+        : '<table><thead><tr>' +
+          ['Режим', 'Балл', 'Профиль', 'Оригинал', 'Повторы', 'Эмоция', 'Слова', 'Δ мс', 'Победы']
+            .map((x) => '<th>' + x + '</th>')
+            .join('') +
+          '</tr></thead><tbody>' +
+          r
+            .map(
+              (p) =>
+                '<tr>' +
+                [
+                  mode(p),
+                  ...['score', 'profile', 'original', 'repeat', 'emotion', 'words'].map((k) =>
+                    f(p.grade[k]),
+                  ),
+                  Math.round(p.grade.delta_ms),
+                  p.wins + '/' + p.n,
+                ]
+                  .map((x) => '<td>' + esc(x) + '</td>')
+                  .join('') +
+                '</tr>',
+            )
+            .join('') +
+          '</tbody></table>'
+      const list = cues
+        .filter(
+          (c) =>
+            c.role === actor.role &&
+            (!t || t === c.tag) &&
+            (!$('tested').checked || lines[c.id]) &&
+            (c.label + c.text).toLowerCase().includes(q),
+        )
+        .sort((a, b) => Number(!!lines[b.id]) - Number(!!lines[a.id]))
+      $('count').textContent = 'Найдено реплик · ' + list.length
+      $('list').replaceChildren()
+      for (const c of list) {
+        const b = document.createElement('button')
+        b.innerHTML =
+          '<small>' +
+          mood(c.tag) +
+          (lines[c.id] ? ' · 10 проб' : '') +
+          (c.source === 'guess' ? ' · авто' : '') +
+          '</small>' +
+          esc(c.text)
+        b.onclick = () => openLine(c, b)
+        $('list').append(b)
+      }
+      $('list').scrollTop = 0
+      openLine(list[0], $('list').firstChild)
+    }
+    function openLine(c, b) {
+      player?.pause()
+      if (!c) {
+        $('detail').textContent = 'Нет совпадений. Попробуй снять фильтр по русским пробам.'
+        return
+      }
+      current?.classList.remove('on')
+      current = b
+      b.classList.add('on')
+      const choices = lines[c.id] || []
+      $('detail').innerHTML =
+        '<small>' +
+        esc(c.label) +
+        ' · ' +
+        (c.source === 'guess' ? 'авто' : 'профиль') +
+        '</small><h2>' +
+        esc(c.text) +
+        '</h2><div class="row"><button id="orig">▶ Оригинал · ' +
+        f(c.ms / 1000) +
+        ' с</button><small>Модель · ' +
+        mood(c.mood) +
+        '　 Подсказка · [' +
+        esc(c.tag) +
+        ']</small></div><div id="now"></div><audio controls preload="none"></audio>' +
+        choices
+          .map(
+            (p, i) =>
+              '<article><div><b class="' +
+              (!i ? 'gold' : '') +
+              '">' +
+              mode(p) +
+              '</b><small>' +
+              f(p.grade.score) +
+              ' б. · повторы ' +
+              f(p.grade.repeat) +
+              '</small></div>' +
+              p.clips
+                .map(
+                  (x, j) =>
+                    '<button data-take="' +
+                    i +
+                    '-' +
+                    j +
+                    '">▶ ' +
+                    (j ? 'Б' : 'А') +
+                    ' · ' +
+                    f(x.grade.score) +
+                    ' б.<small>' +
+                    mood(x.metrics.take_mood) +
+                    ' · ' +
+                    f(x.metrics.take_ms / 1000) +
+                    ' с</small></button>',
+                )
+                .join('') +
+              '</article>',
+          )
+          .join('')
+      player = document.querySelector('audio')
+      function play(el, path, info) {
+        document.querySelector('.playing')?.classList.remove('playing')
+        el.classList.add('playing')
+        $('now').innerHTML = info
+        player.src = 'listen/' + path
+        player.play().catch((e) => {
+          if (e.name !== 'AbortError') $('now').textContent = 'Проверь папку listen рядом с отчётом'
+        })
+      }
+      $('orig').onclick = () => play($('orig'), c.id + '.wav', '<em>Оригинал</em> · ' + esc(c.label))
+      for (const el of document.querySelectorAll('[data-take]'))
+        el.onclick = () => {
+          const [i, j] = el.dataset.take.split('-'),
+            p = choices[i],
+            x = p.clips[j],
+            m = x.metrics
+          play(
+            el,
+            x.key + '.mp3',
+            '<em>' +
+              mode(p) +
+              ' · ' +
+              (j === '0' ? 'А' : 'Б') +
+              '</em> · профиль ' +
+              f(m.profile) +
+              ' · оригинал ' +
+              f(m.original) +
+              ' · эмоция ' +
+              f(m.emotion) +
+              '<small>GigaAM · ' +
+              esc(m.transcript) +
+              ' · ' +
+              f(m.words) +
+              '%</small>',
+          )
+        }
+    }
+    $('actor').onchange = choose
+    $('tested').onchange = draw
+    $('search').oninput = draw
+    $('filter').onchange = () => {
+      if ($('filter').value && !actor.tags[$('filter').value]) $('tested').checked = false
+      draw()
+    }
+    choose()
+  </script>
+</html>
