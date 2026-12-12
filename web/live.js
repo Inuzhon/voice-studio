@@ -11,7 +11,7 @@
     const list=$('liveMissingRows');
     const count=log.items.length;
     $('liveMissingTotals').textContent=log.unique?
-      'Реплик '+num(log.unique)+' · воспроизведений '+num(log.total)+(count<log.unique?' · последние '+count:''):
+      'Без дубля сейчас '+num(log.remaining)+' из '+num(log.unique)+' · воспроизведений '+num(log.total)+(count<log.unique?' · показано '+count:''):
       'Пока нет реплик, которые прозвучали без подмены.';
     $('liveMissingWarning').textContent=[
       log.skipped?'Не удалось прочитать строк журнала · '+num(log.skipped):'',
@@ -21,7 +21,7 @@
     list.innerHTML=log.items.map(item=>{
       const link=item.source==='catalog',tag=link?'button':'div';
       const time=new Date(item.at_ms).toLocaleString('ru-RU',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
-      const label=(item.source==='opening'?'Катсцена · ':item.source==='unknown'?'Вне каталога · ':'')+(item.label||item.id);
+      const label=(log.resolved.includes(item.id)?'Дубль подключён · ':'')+(item.source==='opening'?'Катсцена · ':item.source==='unknown'?'Вне каталога · ':'')+(item.label||item.id);
       return '<'+tag+' class="liveMiss"'+(link?' data-line="'+esc(item.id)+'" title="Открыть реплику"':'')+'>'+
         '<span class="liveMissMeta"><time>'+esc(time)+'</time><span title="Сколько раз прозвучала без подмены">× '+num(item.count)+'</span></span>'+
         '<span>'+esc(item.text||'Русский текст отсутствует')+'</span><small>'+esc(label)+(link?' ↗':'')+'</small></'+tag+'>';

@@ -504,8 +504,16 @@ fn missing(st: &Studio, dir: &Path) -> Result<Value> {
         }
     }
     let unique = rows.len();
+    // The journal stays intact, including misses from earlier releases.
+    let active = Table::load(dir)?
+        .0
+        .entries
+        .into_iter()
+        .filter(|r| r.take.is_some() && rows.contains_key(&r.id))
+        .map(|r| r.id)
+        .collect::<HashSet<_>>();
     let mut recent = rows.into_iter().collect::<Vec<_>>();
-    recent.sort_by_key(|(_, (last, _))| std::cmp::Reverse(*last));
+    recent.sort_by_key(|(id, (last, _))| (active.contains(id), std::cmp::Reverse(*last)));
     recent.truncate(100);
     let mut scenes = BTreeMap::new();
     let mut scene_error = false;
@@ -545,7 +553,13 @@ fn missing(st: &Studio, dir: &Path) -> Result<Value> {
         items.push(json!({"id":id,"label":label,"text":text,"source":source,
             "at_ms":last,"count":count}));
     }
+    let resolved = items
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .filter(|id| active.contains(*id))
+        .collect::<Vec<_>>();
     Ok(json!({"items":items,"total":seen.len(),"unique":unique,
+        "resolved":resolved,"remaining":unique-active.len(),
         "skipped":skipped,"sceneError":scene_error}))
 }
 
@@ -739,6 +753,23 @@ mod tests {
             json!({"id":scene,"at_ms":200,"count":1,"text":"Привет!","source":"opening","label":"Начало"})
         );
         assert_eq!(log["items"][2]["source"], "unknown");
+        assert_eq!(log["remaining"], 3);
+        let mut published = route(id);
+        published["take"] = json!("d".repeat(64));
+        atomic(
+            &dir.join("current.json"),
+            &serde_json::to_vec(&json!({"version":1,"entries":[published]}))?,
+            false,
+        )?;
+        let updated = api(&st, &reviewer, &query)?;
+        assert_eq!(updated["missing"]["remaining"], 2);
+        assert_eq!(updated["missing"]["resolved"], json!([id]));
+        assert_eq!(updated["missing"]["items"][2]["id"], *id);
+        atomic(
+            &dir.join("current.json"),
+            br#"{"version":1,"entries":[]}"#,
+            true,
+        )?;
         atomic(&active, b"[", true)?;
         let degraded = api(&st, &reviewer, &query)?;
         assert_eq!(degraded["missing"]["sceneError"], true);
