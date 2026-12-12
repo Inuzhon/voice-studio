@@ -208,7 +208,7 @@ pub(super) fn publish(dir: &Path, rows: &[Row], modes: &[&str], extra: Option<&s
     atomic(&dir.join("scores.csv"), csv.as_bytes())?;
     atomic(&dir.join("stats.json"), &serde_json::to_vec_pretty(&stats)?)?;
     atomic(&dir.join("scores.json"), &serde_json::to_vec(&object)?)?;
-    let html = include_str!("../../web/compare.html").replace(
+    let html = include_str!("compare.html").replace(
         "/*DATA*/",
         &serde_json::to_string(&object)?.replace('<', "\\u003c"),
     );
