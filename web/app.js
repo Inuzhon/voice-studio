@@ -149,6 +149,7 @@ async function select(id){
 }
 function modelStatus(){
   if(!info)return;
+  if(Cloud.update(info,row))return;
   const engine=$('engine').value,msg=info.models[engine]||'Модель недоступна',ready=msg.startsWith('OK');
   const qwen=engine==='Qwen3-TTS';
   $('style').parentElement.hidden=qwen;
@@ -324,11 +325,16 @@ async function record(engine,file){
   await save();
   if(row.id!==id||dirty||entry.conflict)throw Error('Обнови реплику и выбери согласованную версию для записи');
   const params={id,engine,take:take?.id,reference:engine==='Обработка'?(take.reference||''):(file?'':$('reference').value),draft:engine==='Обработка'?take.draft:draft(),settings:{trim:$('trim').checked,fit:$('fit').checked,normalize:$('normalize').checked,offset:Number($('offset').value),gain:Number($('gain').value)}};
+  if(Cloud.active(engine)){
+    const cloud=Cloud.settings();
+    if(!Cloud.approve(engine,cloud,[params.draft.text]))return;
+    Object.assign(params,{cloud,confirmed:true});
+  }
   if(file?.size>64*1024*1024)throw Error('Максимальный размер файла 64 МиБ');
   await api('record',params,file);
   notice('Добавлено в очередь · '+engine);poll();
 }
-$('generate').onclick=()=>record($('engine').value);
+$('generate').onclick=()=>record(Cloud.current()||$('engine').value);
 $('redo').onclick=()=>record('Обработка');
 $('import').onclick=()=>$('file').click();
 $('file').onchange=()=>{const f=$('file').files[0];if(f)record('WAV',f);$('file').value=''};
@@ -508,12 +514,16 @@ $('voices').onclick=async()=>{
 };
 $('batch').onclick=async()=>{
   await save();await refreshInfo();
+  const provider=Cloud.current();
+  const remote=provider?Cloud.settings():null;
   const sources={...info.models};
-  const options=Object.keys(sources).map(m=>'<label class="check"><input type="checkbox" class="batchModel" value="'+esc(m)+'" '+(sources[m].startsWith('OK')?(m===$('engine').value?'checked':''):'disabled')+'>'+esc(m)+'</label>').join('');
+  if(provider)sources[provider]='OK';
+  const options=Object.keys(sources).map(m=>'<label class="check"><input type="checkbox" class="batchModel" value="'+esc(m)+'" '+(sources[m].startsWith('OK')?(m===(provider||$('engine').value)?'checked':''):'disabled')+'>'+esc(m)+'</label>').join('');
   const reference=$('reference').value;
   modal('batch','Серия и подбор дублей','<p>Выбери модели. За один круг каждая запишет по одному дублю для каждой выбранной строки.</p>'+
     '<p class="note">Qwen3-TTS использует выбранный образец или оригинал каждой реплики. Текстовое описание подачи не применяется.</p>'+
     '<div class="pair">'+options+'</div>'+
+    (provider?'<p class="note">'+esc(provider+' · '+remote.model+' · '+remote.voice)+'<br>Один платный запрос на строку. Внешний синтез отключает повторный подбор. Профиль проверяется локально.</p>':'')+
     '<label class="check castCheck"><input type="checkbox" id="cast">Подобрать лучший дубль и повторять слабые пробы</label>'+
     '<div id="castPanel" hidden><div class="pair">'+
       '<label>До кругов<input type="number" id="rounds" min="1" max="6" value="3"></label>'+
@@ -528,6 +538,9 @@ $('batch').onclick=async()=>{
   const checked=()=>all('.batchLine:checked').map(el=>candidates[+el.value]);
   const engines=()=>all('.batchModel:checked').map(el=>el.value);
   const count=()=>{
+    const external=engines().includes(provider);
+    $('cast').disabled=external;
+    if(external)$('cast').checked=false;
     const casting=$('cast').checked,m=engines().length,k=checked().length;
     $('castPanel').hidden=!casting;
     const valid=!casting||['rounds','goal','floor'].every(id=>$(id).value&&$(id).checkValidity());
@@ -540,6 +553,7 @@ $('batch').onclick=async()=>{
   all('.batchModel,.batchLine,#cast,#rounds,#goal,#floor').forEach(el=>el.oninput=count);count();
   $('enqueue').onclick=async()=>{
     const batch=checked(),models=engines();
+    if(models.includes(provider)&&!Cloud.approve(provider,remote,batch.map(x=>x.draft?.text??clean(x.row.ru))))return;
     $('enqueue').disabled=true;
     const settings={trim:$('trim').checked,fit:$('fit').checked,normalize:$('normalize').checked,offset:Number($('offset').value),gain:Number($('gain').value)};
     const casting=$('cast').checked?{engines:models,rounds:+$('rounds').value,target:+$('goal').value,voice_min:+$('floor').value}:null;
@@ -547,7 +561,7 @@ $('batch').onclick=async()=>{
     try{
       for(const x of batch)for(const engine of (casting?[models[0]]:models)){
         const d=x.draft||{text:clean(x.row.ru)};
-        await api('record',{id:x.row.id,engine,draft:d,settings,reference,casting});
+        await api('record',{id:x.row.id,engine,draft:d,settings,reference,casting,...(engine===provider?{cloud:remote,confirmed:true}:{})});
         n++;
       }
     }finally{

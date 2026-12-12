@@ -1,6 +1,7 @@
 mod asr;
 mod audio;
 mod catalog;
+mod cloud;
 mod comparison;
 mod delivery;
 mod editor;
@@ -47,6 +48,9 @@ fn api(
     match arg(v, "op")? {
         "info" => {
             let mut info = st.info();
+            if author.owner() {
+                info["providers"] = cloud::status();
+            }
             if !author.owner() {
                 info["root"] = Value::Null;
             }
@@ -55,6 +59,7 @@ fn api(
             Ok(info)
         }
         "members" => access.manage(author, v),
+        "provider" => cloud::manage(author, v),
         "live" | "liveStatus" => live::api(st, author, v),
         "review" | "save" => team::write(st, author, v, access.enabled),
         "feed" => team::feed(st, v),
@@ -200,7 +205,7 @@ fn api(
             })?;
             Ok(json!(true))
         }
-        "record" => Ok(json!(st.queue_take(id, v, upload)?)),
+        "record" => Ok(json!(st.queue_take(id, v, upload, author)?)),
         "exports" => Ok(json!(voice_studio::archive::exports(
             &st.config.root.join("exports")
         ))),
@@ -284,6 +289,11 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
                 include_bytes!("../web/team.js").to_vec(),
             )),
             "/team.css" => Ok(("text/css", include_bytes!("../web/team.css").to_vec())),
+            "/cloud.js" => Ok((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/cloud.js").to_vec(),
+            )),
+            "/cloud.css" => Ok(("text/css", include_bytes!("../web/cloud.css").to_vec())),
             "/live.css" => Ok(("text/css", include_bytes!("../web/live.css").to_vec())),
             "/live.js" => Ok((
                 "text/javascript; charset=utf-8",

@@ -49,6 +49,7 @@ enum Action {
         items: Vec<(archive::Clip, PathBuf)>,
     },
     Record {
+        remote: Option<Box<crate::cloud::Order>>,
         engine: String,
         draft: Draft,
         settings: Settings,
@@ -245,6 +246,7 @@ impl Studio {
             line,
             format!("Из сравнения · {engine} · {}", row.wave),
             Action::Record {
+                remote: None,
                 engine,
                 draft,
                 settings: Settings::default(),
@@ -258,12 +260,14 @@ impl Studio {
         line: &str,
         v: &Value,
         upload: Option<Vec<u8>>,
+        author: &crate::team::Author,
     ) -> Result<String> {
         let row = self.catalog.get(line)?;
         row.clip()?;
         let draft: Draft = serde_json::from_value(v["draft"].clone())?;
         draft.check()?;
         let engine = v["engine"].as_str().context("Укажи источник")?.to_owned();
+        let remote = crate::cloud::prepare(author, &engine, v, &draft.text)?;
         let reference = v["reference"].as_str().unwrap_or("").to_string();
         if !reference.is_empty() && reference != "original" {
             self.reference(&reference)?;
@@ -286,6 +290,7 @@ impl Studio {
             );
         }
         let input = match engine.as_str() {
+            _ if remote.is_some() => None,
             "VoxCPM2" | "ZONOS3-Mini" | "Qwen3-TTS" => {
                 ensure!(!draft.text.trim().is_empty(), "Введи текст дубля");
                 None
@@ -308,11 +313,13 @@ impl Studio {
             }
             _ => bail!("Неизвестный источник"),
         };
+        let engine = remote.as_ref().map_or(engine, |order| order.label());
         let title = format!("{engine} · {}", row.wave);
         self.enqueue(
             line,
             title,
             Action::Record {
+                remote,
                 engine,
                 draft,
                 settings,
@@ -528,6 +535,7 @@ impl Studio {
                 Ok(("Текст распознан".into(), self.folder(&t.line)?.join(take)))
             }
             Action::Record {
+                remote,
                 engine,
                 draft,
                 settings,
@@ -554,6 +562,9 @@ impl Studio {
                     } else {
                         fs::copy(path, &raw)?;
                     }
+                } else if let Some(order) = remote {
+                    progress("Получаю речь от провайдера");
+                    order.render(&draft.text, &raw)?;
                 } else {
                     progress("Синтез речи");
                     match engine.as_str() {
