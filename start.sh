@@ -18,7 +18,7 @@ VIctory · Студия озвучки
   --prologue restore  Проверка возврата прежней озвучки (--activate для записи)
   -h, --help  Справка без сборки и запуска
 
-Если программа отсутствует или устарела, понадобится Windows Cargo.
+Если программа отсутствует или устарела, понадобятся Windows Cargo и Node.js 24 с npm.
 В WSL скрипт работает из копии проекта на диске Windows.
 HELP
 }
@@ -43,8 +43,8 @@ build=no
 if [ ! -f "$exe" ] || [ ! -f ./target/release/voice-pack.exe ] || [ ! -f ./target/release/opus-index.exe ]; then
     build=yes
 else
-    newer=$(find src web Cargo.toml Cargo.lock -newer "$exe" -print -quit)
-    if [ -n "$newer" ] || { [ -f build.rs ] && [ -n "$(find build.rs -newer "$exe" -print -quit)" ]; }; then
+    newer=$(find src web/src web/index.html web/package*.json web/vite.config.ts web/tsconfig.json build.rs Cargo.toml Cargo.lock -newer "$exe" -print -quit)
+    if [ -n "$newer" ]; then
         build=yes
     fi
 fi

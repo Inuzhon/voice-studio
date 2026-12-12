@@ -19,6 +19,7 @@ mod story;
 mod studio;
 mod team;
 mod vox;
+mod web;
 mod zonos;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -386,70 +387,7 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
     let host = header(r, "Host").context("Нет адреса")?;
     let token = access.page_token(*r.remote_addr().context("Нет клиента")?, host)?;
     if *r.method() == Method::Get {
-        return match r.url() {
-            "/leads" if !token.is_empty() => Ok((
-                "text/html; charset=utf-8",
-                include_str!("../web/leads.html")
-                    .replace("__SESSION__", token)
-                    .into_bytes(),
-            )),
-            "/leads.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/leads.js").to_vec(),
-            )),
-            "/" => Ok((
-                "text/html; charset=utf-8",
-                include_str!("../web/index.html")
-                    .replace("__SESSION__", token)
-                    .into_bytes(),
-            )),
-            "/team.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/team.js").to_vec(),
-            )),
-            "/team.css" => Ok(("text/css", include_bytes!("../web/team.css").to_vec())),
-            "/cloud.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/cloud.js").to_vec(),
-            )),
-            "/cloud.css" => Ok(("text/css", include_bytes!("../web/cloud.css").to_vec())),
-            "/actors.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/actors.js").to_vec(),
-            )),
-            "/live.css" => Ok(("text/css", include_bytes!("../web/live.css").to_vec())),
-            "/live.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/live.js").to_vec(),
-            )),
-            "/app.css" => Ok(("text/css", include_bytes!("../web/app.css").to_vec())),
-            "/editor.css" => Ok(("text/css", include_bytes!("../web/editor.css").to_vec())),
-            "/editor.js" => Ok((
-                "text/javascript; charset=utf-8",
-                concat!(
-                    include_str!("../web/words.js"),
-                    "\n",
-                    include_str!("../web/editor.js")
-                )
-                .as_bytes()
-                .to_vec(),
-            )),
-            "/delivery.css" => Ok(("text/css", include_bytes!("../web/delivery.css").to_vec())),
-            "/delivery.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/delivery.js").to_vec(),
-            )),
-            "/profiles.css" => Ok(("text/css", include_bytes!("../web/profiles.css").to_vec())),
-            "/profiles.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/profiles.js").to_vec(),
-            )),
-            "/app.js" => Ok((
-                "text/javascript; charset=utf-8",
-                include_bytes!("../web/app.js").to_vec(),
-            )),
-            _ => bail!("Нет страницы"),
-        };
+        return web::get(r.url(), token);
     }
     ensure!(*r.method() == Method::Post, "Нужен POST");
     let author = access.authenticate(token, header(r, "X-Session").unwrap_or(""))?;
