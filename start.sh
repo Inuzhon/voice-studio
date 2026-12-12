@@ -43,7 +43,7 @@ build=no
 if [ ! -f "$exe" ] || [ ! -f ./target/release/voice-pack.exe ] || [ ! -f ./target/release/opus-index.exe ]; then
     build=yes
 else
-    newer=$(find apps/studio crates Cargo.toml Cargo.lock \
+    newer=$(find apps/studio crates mods Cargo.toml Cargo.lock \
         -type d \( -name target -o -name node_modules -o -name dist -o -name test-results -o -name playwright-report \) -prune -o \
         -type f -newer "$exe" -print -quit)
     if [ -n "$newer" ]; then
@@ -64,7 +64,7 @@ if [ "$build" = yes ]; then
 fi
 
 case "${1-}" in
-    --prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
+    --version|--models|--prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
         exec "$exe" "$@" ;;
 esac
 if [ "$open" = no ]; then

@@ -650,6 +650,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "voice-mods",
+]
+
+[[package]]
+name = "voice-mods"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

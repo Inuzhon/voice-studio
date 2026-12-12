@@ -1,42 +1,10 @@
 use super::*;
-use serde::{Deserialize, Serialize};
-
-pub(super) const ARCHIVES: [&str; 2] = ["audio.rpf", "pack/story000/story000.rpf"];
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Format {
-    #[default]
-    Victory,
-    Overlay,
-    Vise,
-    Game,
-    Portable,
-}
-impl Format {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Victory => "VIctory",
-            Self::Overlay => "Mandy / Kuma",
-            Self::Vise => "VISE VFS · пробный",
-            Self::Game => "Копия игры",
-            Self::Portable => "Переносной VVP",
-        }
-    }
-}
-
-#[derive(Deserialize, Serialize)]
-struct Manifest {
-    version: u8,
-    game_blake3: String,
-    archive: String,
-    patched_archive: String,
-}
-
-fn name(archive: &str) -> Result<&str> {
-    ensure!(ARCHIVES.contains(&archive), "Неизвестный архив");
-    Ok(archive.rsplit('/').next().unwrap())
-}
+pub(super) use voice_mods::ARCHIVES;
+pub use voice_mods::Format;
+use voice_mods::{
+    name,
+    victory::{self, Manifest},
+};
 
 pub(super) fn publish(
     work: &Path,
@@ -47,7 +15,7 @@ pub(super) fn publish(
     verified: &Path,
     progress: &impl Fn(&str),
 ) -> Result<PathBuf> {
-    let leaf = name(archive)?;
+    name(archive)?;
     let dir = tempfile::tempdir_in(work)?;
     let stage = dir.path();
     let folder = format!(
@@ -58,45 +26,8 @@ pub(super) fn publish(
     ensure!(!package.try_exists()?, "Папка пакета уже существует");
     progress(&format!("Упаковка · {}", format.label()));
     match format {
-        Format::Victory => {
-            fs::rename(verified, stage.join(leaf))?;
-            let manifest = Manifest {
-                version: 2,
-                game_blake3: digest.into(),
-                archive: archive.into(),
-                patched_archive: leaf.into(),
-            };
-            fs::write(
-                stage.join("model.json"),
-                serde_json::to_vec_pretty(&manifest)?,
-            )?;
-        }
-        Format::Overlay | Format::Game | Format::Vise => {
-            let (root, instructions) = if format == Format::Vise {
-                (
-                    "mods/g",
-                    "VISE VFS · экспериментальная подмена g:/\nНужен подключённый vise-vfs.asi с enabled=true и allow_rpf_overrides=true. Перенеси файлы из mods в активную папку mods_dir VISE с сохранением пути g/. Не используй mods/stream. Проверь в vise.log попадание по пути архива после перезапуска. Если сборка читает файл напрямую, без g:/, используй отдельную копию игры. Для отката убери только добавленный RPF. Не заменяй существующие моды.",
-                )
-            } else if format == Format::Overlay {
-                (
-                    "overlay",
-                    "Mandy / Kuma (gta6rt)\nПередай абсолютный путь к папке overlay через --overlay. Переменная LEONIDA_WRITE_DIR имеет приоритет. Не подменяй папку с сохранениями. Для возврата выбери прежний каталог. В процессе игры сюда могут записываться файлы.",
-                )
-            } else {
-                (
-                    "Game",
-                    "Для отдельной копии игры\nПапка Game содержит только заменённый архив. Внеси его с сохранением пути в отдельную полную копию той же сборки. Не меняй оригинал. Ravana — выбери копию через --game-dir. LARP — через LARP_GAME_DIR. ReVIctory — через [paths].game_dir. Для отката верни прежний путь. Это не мод DLL/ASI.",
-                )
-            };
-            let output = stage.join(root).join(archive);
-            fs::create_dir_all(output.parent().unwrap())?;
-            fs::rename(verified, &output)?;
-            fs::write(
-                stage.join("README.txt"),
-                format!(
-                    "{instructions}\n\n{root}/{archive}\nBLAKE3 EXE = {digest}\nНужен только с той же версией игры. Не объединяй две замены одного RPF.\n"
-                ),
-            )?;
+        Format::Victory | Format::Overlay | Format::Game | Format::Vise => {
+            format.stage(stage, archive, digest, verified)?
         }
         Format::Portable => {
             let tool = std::env::current_exe()?.with_file_name("voice-pack.exe");
@@ -143,11 +74,7 @@ fn previous(root: &Path, job: &str) -> Result<(Manifest, PathBuf)> {
         file.canonicalize()?.starts_with(root.canonicalize()?) && file.metadata()?.len() < 4096,
         "Проверь манифест"
     );
-    let manifest: Manifest = serde_json::from_slice(&fs::read(file)?)?;
-    ensure!(
-        manifest.version == 2 && manifest.patched_archive == name(&manifest.archive)?,
-        "Нужен пакет VIctory v2"
-    );
+    let manifest = victory::read(&file)?;
     let source = dir.join(&manifest.patched_archive);
     ensure!(
         source.is_file() && source.canonicalize()?.starts_with(root.canonicalize()?),

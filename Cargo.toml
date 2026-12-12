@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["apps/studio", "crates/*"]
+members = ["apps/studio", "crates/*", "mods"]
 # The Python workers require CPython headers. Ordinary Studio builds don't.
 default-members = [
-    "apps/studio", "crates/voice-core", "crates/voice-speech",
+    "apps/studio", "mods", "crates/voice-core", "crates/voice-speech",
     "crates/voice-pack", "crates/opus-index", "crates/panel", "crates/zonos100",
 ]
 
@@ -13,6 +13,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+voice-mods = { path = "mods" }
 voice-core = { path = "crates/voice-core" }
 voice-speech = { path = "crates/voice-speech" }
 anyhow = "1"
