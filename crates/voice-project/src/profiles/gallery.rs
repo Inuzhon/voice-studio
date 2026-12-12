@@ -48,6 +48,7 @@ pub struct Counts {
 }
 #[derive(Default)]
 pub struct View {
+    pub profile_names: HashMap<String, String>,
     pub names: BTreeMap<String, Counts>,
     pub labels: HashMap<String, Label>,
 }
@@ -75,6 +76,36 @@ pub struct Gallery {
 fn folder(root: &Path) -> PathBuf {
     root.join("voice-gallery").join(ENCODER)
 }
+
+// A recording session may be a separate synthesis profile for the same actor.
+// Resolve by stable family identifiers without changing either stored revision.
+fn resolve_aliases(profiles: &mut [Profile], aliases: &HashMap<String, String>) -> Result<()> {
+    let names: HashMap<_, _> = profiles
+        .iter()
+        .map(|p| (p.family.clone(), p.name.clone()))
+        .collect();
+    for (from, to) in aliases {
+        ensure!(
+            names.contains_key(from) && names.contains_key(to) && !aliases.contains_key(to),
+            "Проверь ссылки между профилями. Нужны существующие семейства без цепочек и циклов"
+        );
+    }
+    for p in profiles {
+        if let Some(target) = aliases.get(&p.family) {
+            p.name = names[target].clone();
+        }
+    }
+    Ok(())
+}
+fn cast_profiles(root: &Path) -> Result<Vec<Profile>> {
+    let mut profiles = latest(root)?;
+    let path = root.join("lead-cast/aliases.json");
+    if path.try_exists()? {
+        let aliases: HashMap<String, String> = serde_json::from_slice(&fs::read(path)?)?;
+        resolve_aliases(&mut profiles, &aliases)?;
+    }
+    Ok(profiles)
+}
 impl Gallery {
     pub fn open(root: &Path) -> Self {
         let mut gallery = Self::default();
@@ -98,9 +129,16 @@ impl Gallery {
         gallery
     }
     pub fn reload_profiles(&mut self, root: &Path) {
-        match latest(root) {
+        match cast_profiles(root) {
             Ok(profiles) => self.profiles = profiles,
-            Err(err) => eprintln!("Не удалось обновить голоса из профилей: {err}"),
+            Err(err) => {
+                eprintln!("Не удалось обновить голоса из профилей: {err}");
+                if self.profiles.is_empty()
+                    && let Ok(raw) = latest(root)
+                {
+                    self.profiles = raw;
+                }
+            }
         }
         self.invalidate();
     }
@@ -110,6 +148,69 @@ impl Gallery {
     pub fn duration(&self, id: &str) -> Option<usize> {
         self.prints.get(id).map(|p| p.ms)
     }
+    /// Find fresh candidates using multiple independent original recordings.
+    pub fn neighbors(&self, ids: &[String]) -> Result<Vec<(&str, f64, usize)>> {
+        let mut seeds = Vec::new();
+        let mut hashes = HashSet::new();
+        for id in ids {
+            let p = self
+                .prints
+                .get(id)
+                .with_context(|| format!("Нет слепка {id}"))?;
+            ensure!(hashes.insert(p.hash.clone()), "Дублирующийся эталон");
+            seeds.push(p.normalized()?);
+        }
+        ensure!(!seeds.is_empty(), "Нет эталонов");
+        let mut ranked = vec![];
+        for (id, p) in &self.prints {
+            if p.ms < 1000 || hashes.contains(&p.hash) {
+                continue;
+            }
+            let v = p.normalized()?;
+            let scores: Vec<_> = seeds.iter().map(|seed| cos(seed, &v)).collect();
+            ranked.push((id.as_str(), pct(quantile(&scores, 0.5)), p.ms));
+        }
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(ranked)
+    }
+    /// Greedy grouping for review only. Never assign guessed identities or mix
+    /// already named references into a candidate pool.
+    pub fn discover(&self, ids: &[&str]) -> Result<Vec<Vec<String>>> {
+        ensure!(ids.len() <= 5000, "Сузь подборку до 5000 дорожек");
+        let mut hashes = HashSet::new();
+        let mut groups = Vec::<(Vec<f64>, Vec<String>)>::new();
+        for id in ids {
+            let Some(p) = self.prints.get(*id) else {
+                continue;
+            };
+            if p.ms < 2000 || !hashes.insert(&p.hash) {
+                continue;
+            }
+            let v = p.normalized()?;
+            let best = groups
+                .iter()
+                .enumerate()
+                .map(|(i, (c, _))| (i, cos(c, &v)))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, score)) = best
+                && score >= 0.66
+            {
+                let (c, members) = &mut groups[i];
+                let n = members.len() as f64;
+                *c = unit(c.iter().zip(v).map(|(a, b)| a * n + b).collect())?;
+                members.push(id.to_string());
+            } else {
+                groups.push((v, vec![id.to_string()]));
+            }
+        }
+        let mut result: Vec<_> = groups
+            .into_iter()
+            .map(|(_, m)| m)
+            .filter(|m| m.len() >= 4)
+            .collect();
+        result.sort_by_key(|m| std::cmp::Reverse(m.len()));
+        Ok(result)
+    }
     pub fn save(&mut self, root: &Path, rows: Vec<(String, Print)>) -> Result<()> {
         let dir = folder(root);
         fs::create_dir_all(&dir)?;
@@ -118,8 +219,8 @@ impl Gallery {
             .truncate(false)
             .write(true)
             .open(dir.join("write.lock"))?;
-        lock.try_lock()
-            .context("Галерея обновляется в другом процессе")?;
+        lock.lock()
+            .context("Не удалось заблокировать галерею для записи")?;
         let mut groups = BTreeMap::new();
         for (id, p) in rows {
             ensure!(valid_line(&id) && p.valid(), "Некорректный слепок");
@@ -188,6 +289,8 @@ impl Gallery {
             if name.is_empty() {
                 continue;
             }
+            view.profile_names
+                .insert(format!("profile:{}", profile.id), name.to_owned());
             let set = samples.entry(name.into()).or_default();
             for s in &profile.samples {
                 let id = &s.source.id;
@@ -308,6 +411,52 @@ mod tests {
     }
 
     #[test]
+    fn alternate_sessions_share_one_role_without_following_alias_chains() -> Result<()> {
+        let profile = |family: &str| Profile {
+            id: family.into(),
+            family: family.into(),
+            name: family.into(),
+            revision: 1,
+            encoder: ENCODER.into(),
+            state: String::new(),
+            emotion: String::new(),
+            samples: vec![],
+            center: vec![],
+            loo: vec![],
+            pinned: None,
+            chosen: 0,
+        };
+        let mut rows = vec![profile("role"), profile("session")];
+        let mut aliases = HashMap::from([("session".into(), "role".into())]);
+        aliases.insert("role".into(), "session".into());
+        assert!(resolve_aliases(&mut rows, &aliases).is_err());
+        assert_eq!(rows[1].name, "session");
+        aliases.remove("role");
+        resolve_aliases(&mut rows, &aliases)?;
+        assert_eq!(rows[1].name, "role");
+        assert_eq!(rows[1].family, "session");
+        Ok(())
+    }
+
+    #[test]
+    fn discovery_omits_duplicates_and_keeps_guesses_out_of_references() -> Result<()> {
+        let mut g = Gallery::default();
+        for i in 1..=4 {
+            let (key, p) = sample(i, 1., 0.02 * i as f32, 2600);
+            g.prints.insert(key, p);
+        }
+        g.prints.insert(id(5), g.prints[&id(2)].clone());
+        g.prints.insert(id(6), sample(6, 0., 1., 3000).1);
+        let keys: Vec<_> = g.prints.keys().map(String::as_str).collect();
+        assert_eq!(g.discover(&keys)?, vec![vec![id(1), id(2), id(3), id(4)]]);
+        let near = g.neighbors(&[id(2)])?;
+        assert_eq!(near.len(), 4);
+        assert_eq!(near.last().unwrap().0, id(6));
+        assert!(g.view(&Project::default()).names.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn recognition_respects_manual_assignments_and_abstains() -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut gallery = Gallery::default();
@@ -355,11 +504,12 @@ mod tests {
     fn evaluate_held_out_originals() -> Result<()> {
         let root =
             std::env::var_os("VICTORY_TEST_STUDIO_DIR").context("VICTORY_TEST_STUDIO_DIR")?;
-        let profiles = latest(Path::new(&root))?;
+        let profiles = cast_profiles(Path::new(&root))?;
         let mut seen = HashSet::new();
         let (mut correct, mut wrong, mut uncertain) = (0, 0, 0);
         for p in &profiles {
             let name = p.name.trim_end_matches(" · Диалоги").trim();
+            let before = (correct, wrong, uncertain);
             for s in &p.samples {
                 let id = &s.source.id;
                 if !valid_line(id)
@@ -393,9 +543,16 @@ mod tests {
                 } else if label.name.is_empty() {
                     uncertain += 1
                 } else {
+                    eprintln!("Mismatch: {name} -> {} ({})", label.name, s.source.id);
                     wrong += 1
                 }
             }
+            eprintln!(
+                "{name} · {} / {} / {}",
+                correct - before.0,
+                wrong - before.1,
+                uncertain - before.2
+            );
         }
         eprintln!(
             "Profiles: {}, matches: {correct}, different: {wrong}, abstained: {uncertain}",

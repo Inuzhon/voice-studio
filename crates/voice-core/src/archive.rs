@@ -209,7 +209,25 @@ impl Tools {
 
 /// Return the only requested WAV. Other decoded streams live in a private scratch directory.
 pub fn extract(tools: &Tools, clip: &Clip, work: &Path) -> Result<PathBuf> {
-    clip.validate()?;
+    let mut files = extract_bank(tools, std::slice::from_ref(clip), work)?;
+    files.pop().context("Нет оригинала")
+}
+
+/// Decode one container once, returning only requested streams in request order.
+pub fn extract_bank(tools: &Tools, clips: &[Clip], work: &Path) -> Result<Vec<PathBuf>> {
+    let clip = clips.first().context("Нет выбранных потоков")?;
+    let mut ids = std::collections::BTreeSet::new();
+    for item in clips {
+        item.validate()?;
+        ensure!(
+            item.archive == clip.archive && item.selector == clip.selector,
+            "Разные контейнеры AWC"
+        );
+        ensure!(
+            ids.insert(item.stream.to_ascii_uppercase()),
+            "Повтор потока"
+        );
+    }
     let work = workspace(&tools.game, work)?;
     let temp = tempfile::tempdir_in(&work)?;
     let awc = tools.unpack(
@@ -218,14 +236,20 @@ pub fn extract(tools: &Tools, clip: &Clip, work: &Path) -> Result<PathBuf> {
         &temp.path().join("bank"),
     )?;
     let bank = Bank::inspect(&awc)?;
-    let id = clip.stream.to_ascii_uppercase();
-    bank.require(&id, clip.samples)?;
+    for item in clips {
+        bank.require(&item.stream.to_ascii_uppercase(), item.samples)?;
+    }
     let decoded = temp.path().join("wav");
     tools.decode(&awc, &decoded, &bank)?;
-    let name = format!("{id}.wav");
-    let result = work.join(&name);
-    fs::rename(decoded.join(&name), &result)?;
-    Ok(result)
+    clips
+        .iter()
+        .map(|item| {
+            let name = format!("{}.wav", item.stream.to_ascii_uppercase());
+            let result = work.join(&name);
+            fs::rename(decoded.join(&name), &result)?;
+            Ok(result)
+        })
+        .collect()
 }
 
 type Takes<'a> = BTreeMap<String, (&'a Clip, &'a Path)>;
