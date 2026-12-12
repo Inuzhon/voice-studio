@@ -364,10 +364,13 @@ pub(crate) fn run(st: &Studio) -> Result<()> {
         let role = c.role.as_str();
         let voice = if let Some(key) = checked.get(role) {
             key.clone()
-        } else if matches!(
-            role,
-            "lucia" | "jason" | "cal" | "donnie" | "brian" | "tyrone" | "drequan"
-        ) {
+        } else if crate::story_cast::valid_role(role)
+            && st
+                .config
+                .root
+                .join(format!("lead-cast/{role}-eleven.json"))
+                .try_exists()?
+        {
             let r: Value = serde_json::from_slice(&fs::read(
                 st.config.root.join(format!("lead-cast/{role}-eleven.json")),
             )?)?;

@@ -11,6 +11,7 @@ VIctory · Студия озвучки
   --team      Командный режим (по умолчанию)
   --local     Только на этом компьютере
   --index-voices  Импорт готовых слепков оригиналов в галерею без запуска модели
+  --story-cast    Подбор эталонов по миссиям и голосам
   --no-open   Браузер не открывается
   --ensure-global   Проверка индекса реплик и сборка при изменениях
   --global          Повторная сборка индекса реплик
@@ -72,7 +73,7 @@ if [ "$build" = yes ]; then
 fi
 
 case "${1-}" in
-    --version|--models|--index-voices|--prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
+    --version|--models|--index-voices|--story-cast|--prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
         exec "$exe" "$@" ;;
 esac
 if [ "$open" = no ]; then

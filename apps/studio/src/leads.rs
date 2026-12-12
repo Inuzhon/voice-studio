@@ -123,7 +123,10 @@ use std::{fs, path::Path};
 const DIR: &str = "lead-cast";
 const SLUG: [&str; 2] = ["lucia", "jason"];
 fn profile(st: &Studio, role: usize, clips: &[Sample]) -> Result<Value> {
-    let name = format!("{} · Диалоги", ROLES[role]);
+    named_profile(st, ROLES[role], clips)
+}
+fn named_profile(st: &Studio, actor: &str, clips: &[Sample]) -> Result<Value> {
+    let name = format!("{actor} · Диалоги");
     let list = profiles::api(st, &json!({"action":"list"}))?;
     let ids = clips.iter().map(|s| s.line.id.as_str()).collect::<Vec<_>>();
     if let Some(old) = list.as_array().unwrap().iter().find(|p| p["name"] == name) {
@@ -537,77 +540,215 @@ fn operator() -> crate::team::Author {
         name: "Кастинг".into(),
     }
 }
+pub(super) fn prepare_story(
+    st: &Studio,
+    slug: &str,
+    actor: &str,
+    rows: &[&Line],
+    save: bool,
+) -> Result<()> {
+    ensure!((4..=24).contains(&rows.len()), "Нужно 4–24 эталона");
+    ensure!(
+        !actor.trim().is_empty()
+            && actor == actor.trim()
+            && actor.chars().count() <= 48
+            && !actor.chars().any(char::is_control),
+        "Проверь имя"
+    );
+    let dir = st.config.root.join(DIR);
+    let manifest = dir.join(format!("{slug}-story.json"));
+    let dest = dir.join(format!("{slug}-reference.wav"));
+    let clips = rows
+        .iter()
+        .map(|r| sample(st, r))
+        .collect::<Result<Vec<_>>>()?;
+    let mut hashes = HashSet::new();
+    let mut missions = std::collections::BTreeSet::new();
+    let mut scores = vec![];
+    let mut ms = 0;
+    let mut frames = 0;
+    let project = st.project.lock().unwrap();
+    let view = st.speakers.lock().unwrap().view(&project);
+    drop(project);
+    for s in &clips {
+        let line = s.line;
+        let place = line.story.context("Нужна сюжетная миссия")?;
+        ensure!(hashes.insert(&s.hash), "Повтор WAV {}", line.label);
+        ensure!(s.ms >= 1000, "Слишком короткий образец {}", line.label);
+        if let Some(label) = view.labels.get(&line.id) {
+            ensure!(
+                label.name.is_empty() || label.name == actor,
+                "{} уже относится к {}",
+                line.label,
+                label.name
+            );
+        }
+        missions.insert((place.chapter, place.number, place.group, place.inferred));
+        ms += s.ms;
+        frames += line.samples + 9600;
+        let score = matching(s, &clips)? * 100.;
+        scores.push(score);
+        println!("{score:.1}  {}  {}", line.label, line.ru);
+    }
+    let low = scores.iter().copied().fold(100., f64::min);
+    let mid = median(scores);
+    let duration = frames / 48;
+    println!(
+        "{actor} · {} оригиналов · {ms} мс активного звука · {duration} мс всего · минимум {low:.1} · медиана {mid:.1} · {} миссий",
+        clips.len(),
+        missions.len()
+    );
+    if !save {
+        return Ok(());
+    }
+    ensure!(
+        low >= 45. && mid >= 55. && duration <= 180000,
+        "Проверь слабые образцы и длину подборки"
+    );
+    fs::create_dir_all(&dir)?;
+    ensure!(
+        !dest.try_exists()?
+            && !manifest.try_exists()?
+            && !dir.join(format!("{slug}-eleven.json")).try_exists()?,
+        "Роль уже существует"
+    );
+    let p = named_profile(st, actor, &clips)?;
+    let key = format!("profile:{}", crate::arg(&p, "id")?);
+    montage(st, &clips, &dest)?;
+    let hash = blake3::hash(&fs::read(&dest)?).to_hex().to_string();
+    write_json(
+        &manifest,
+        &json!({"slug":slug,"actor":actor,"profile":key,"name":p["name"],"samples":p["samples"],"calibration":p["calibration"],"active_ms":ms,"duration_ms":duration,"hash":hash,"missions":missions}),
+    )?;
+    println!("Профиль сохранён · калибровка {}", p["calibration"]);
+    Ok(())
+}
+
+pub(super) fn upload_story(st: &Studio, slug: &str) -> Result<()> {
+    let dir = st.config.root.join(DIR);
+    let p: Value = serde_json::from_slice(&fs::read(dir.join(format!("{slug}-story.json")))?)?;
+    let actor = crate::arg(&p, "actor")?;
+    ensure!(
+        p["slug"] == slug && p["name"] == format!("{actor} · Диалоги"),
+        "Проверь роль"
+    );
+    let current = profiles::api(st, &json!({"action":"list"}))?;
+    let key = crate::arg(&p, "profile")?
+        .strip_prefix("profile:")
+        .context("Неверная ссылка на профиль")?;
+    ensure!(
+        current
+            .as_array()
+            .context("Нет профилей")?
+            .iter()
+            .any(|v| v["id"] == key && v["name"] == p["name"] && v["samples"] == p["samples"]),
+        "Профиль изменился"
+    );
+    ensure!(
+        p["duration_ms"].as_u64().unwrap_or_default() >= 60000
+            && p["active_ms"].as_u64().unwrap_or_default() >= 45000,
+        "Для загрузки собери минуту чистых образцов"
+    );
+    upload(st, slug, actor, &p)
+}
 fn clone_voices(st: &Studio) -> Result<()> {
-    use crate::cloud::actors;
     ensure!(
         std::env::args().nth(3).as_deref() == Some("--confirm-rights-and-upload-both"),
         "Требуется подтверждение прав на обе записи и согласия на клонирование в ElevenLabs"
     );
     let roles = prepared(st)?;
+    for (i, p) in roles.iter().enumerate() {
+        upload(st, SLUG[i], ROLES[i], p)?;
+    }
+    Ok(())
+}
+fn upload(st: &Studio, slug: &str, actor: &str, p: &Value) -> Result<()> {
+    use crate::cloud::actors;
     let dir = st.config.root.join(DIR);
     let account = actors::api(st, &operator(), &json!({"action":"list"}), None)?;
     let voices = account["voices"].as_array().context("Нет голосов")?;
     ensure!(account["more"] != true, "Сверь полный список голосов");
-    for (i, p) in roles.iter().enumerate() {
-        let name = format!("VIctory · {} · 01", ROLES[i]);
-        let receipt = dir.join(format!("{}-eleven.json", SLUG[i]));
-        let audio = fs::read(dir.join(format!("{}-reference.wav", SLUG[i])))?;
-        let hash = blake3::hash(&audio).to_hex().to_string();
-        if receipt.is_file() {
-            let saved: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
-            ensure!(
-                saved["hash"] == hash
-                    && saved["profile"] == p["profile"]
-                    && voices.iter().any(|v| v["id"] == saved["id"]),
-                "Проверь имеющийся голос {name} в ElevenLabs"
-            );
-            println!("{name}: уже создан");
-            continue;
-        }
-        ensure!(
-            !voices.iter().any(|v| v["name"] == name),
-            "Имя {name} уже занято. Проверь аккаунт"
-        );
-        let temp = tempfile::tempdir_in(&dir)?;
-        let clips = p["samples"]
-            .as_array()
-            .context("Нет образцов")?
-            .iter()
-            .map(|s| {
-                let clip = sample(st, st.catalog.get(crate::arg(s, "line")?)?)?;
-                ensure!(s["hash"] == clip.hash, "Образец изменён");
-                Ok(clip)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let check = temp.path().join("check.wav");
-        montage(st, &clips, &check)?;
-        ensure!(fs::read(check)? == audio, "Изменён WAV подборки");
-        let marker = dir.join(format!("{}-upload.pending", SLUG[i]));
-        fs::File::create_new(&marker)
-            .context("Проверь предыдущую загрузку в ElevenLabs перед повтором")?;
-        let result = actors::api(
-            st,
-            &operator(),
-            &json!({"action":"clone","confirmed":true,"consent":true,"name":name}),
-            Some(audio),
-        );
-        let result = match result {
-            Err(e) if e.to_string().contains("missing_permissions") => {
-                fs::remove_file(marker)?;
-                return Err(e);
-            }
-            r => r?,
-        };
-        write_json(
-            &receipt,
-            &json!({"hash":hash,"profile":p["profile"],"name":name,"id":result["id"],"verification":result["verification"]}),
-        )?;
-        fs::remove_file(marker)?;
-        println!(
-            "{name}: создан, нужна верификация {}",
-            result["verification"]
-        );
+    let name = format!("VIctory · {actor} · 01");
+    let receipt = dir.join(format!("{slug}-eleven.json"));
+    let audio = fs::read(dir.join(format!("{slug}-reference.wav")))?;
+    let hash = blake3::hash(&audio).to_hex().to_string();
+    if let Some(expected) = p.get("hash") {
+        ensure!(expected == &hash, "Изменён WAV подборки");
     }
+    if receipt.is_file() {
+        let saved: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+        ensure!(
+            saved["hash"] == hash
+                && saved["profile"] == p["profile"]
+                && voices.iter().any(|v| v["id"] == saved["id"]),
+            "Проверь имеющийся голос {name} в ElevenLabs"
+        );
+        println!("{name}: уже создан");
+        return Ok(());
+    }
+    ensure!(
+        !voices.iter().any(|v| v["name"] == name),
+        "Имя {name} уже занято. Проверь аккаунт"
+    );
+    let temp = tempfile::tempdir_in(&dir)?;
+    let clips = p["samples"]
+        .as_array()
+        .context("Нет образцов")?
+        .iter()
+        .map(|s| {
+            let clip = sample(st, st.catalog.get(crate::arg(s, "line")?)?)?;
+            ensure!(s["hash"] == clip.hash, "Образец изменён");
+            Ok(clip)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let check = temp.path().join("check.wav");
+    montage(st, &clips, &check)?;
+    ensure!(fs::read(check)? == audio, "Изменён WAV подборки");
+    // Keep complete sentences and the local full-length master. The provider
+    // rejected a 128 s mono 48 kHz sample, but accepted a 102 s recording.
+    let mut used = clips.len();
+    let mut frames: u32 = clips.iter().map(|c| c.line.samples + 9600).sum();
+    while frames > 100 * 48000 && used > 1 {
+        used -= 1;
+        frames -= clips[used].line.samples + 9600;
+    }
+    let audio = if used < clips.len() {
+        ensure!(
+            clips[..used].iter().map(|s| s.ms).sum::<usize>() >= 45000,
+            "Мало активной речи"
+        );
+        let short = temp.path().join("upload.wav");
+        montage(st, &clips[..used], &short)?;
+        fs::read(short)?
+    } else {
+        audio
+    };
+    let sent_hash = blake3::hash(&audio).to_hex().to_string();
+    let marker = dir.join(format!("{slug}-upload.pending"));
+    fs::File::create_new(&marker)
+        .context("Проверь предыдущую загрузку в ElevenLabs перед повтором")?;
+    let result = actors::api(
+        st,
+        &operator(),
+        &json!({"action":"clone","confirmed":true,"consent":true,"name":name}),
+        Some(audio),
+    );
+    let result = match result {
+        Err(e) if e.to_string().contains("missing_permissions") => {
+            fs::remove_file(marker)?;
+            return Err(e);
+        }
+        r => r?,
+    };
+    write_json(
+        &receipt,
+        &json!({"hash":hash,"sent_hash":sent_hash,"sent_samples":used,"sent_ms":frames/48,"profile":p["profile"],"name":name,"id":result["id"],"verification":result["verification"]}),
+    )?;
+    fs::remove_file(marker)?;
+    println!(
+        "{name}: создан, нужна верификация {}",
+        result["verification"]
+    );
     Ok(())
 }
 const OPENING: [[&str; 6]; 2] = [

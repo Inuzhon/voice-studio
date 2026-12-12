@@ -10,6 +10,7 @@ mod models;
 mod night;
 mod profiles;
 mod similarity;
+mod story_cast;
 mod studio;
 mod team;
 mod web;
@@ -604,6 +605,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let config = Config::load()?;
+    if std::env::args().nth(1).as_deref() == Some("--story-cast") {
+        return story_cast::run(
+            Studio::for_cli(config)?.as_ref(),
+            &std::env::args().skip(2).collect::<Vec<_>>(),
+        );
+    }
     if std::env::args().nth(1).as_deref() == Some("--index-voices") {
         return Studio::for_cli(config)?.index_cached();
     }

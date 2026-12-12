@@ -190,8 +190,48 @@ fn unpack(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
             }
             Some("invalid_api_key") => bail!("Недействительный ключ ElevenLabs"),
             Some("quota_exceeded") => bail!("Недостаточно кредитов ElevenLabs"),
+            Some(
+                "voice_limit_reached"
+                | "too_many_voices"
+                | "max_voice_limit_reached"
+                | "voice_slots_full"
+                | "voice_limit_exceeded",
+            ) => bail!("ElevenLabs: исчерпаны места для голосов (voice_limit_reached)"),
+            Some(
+                "voice_add_edit_limit_reached"
+                | "voice_add_edit_limit_exceeded"
+                | "too_many_voice_adds",
+            ) => bail!("ElevenLabs: исчерпан лимит добавлений и изменений голосов"),
+            Some(
+                "sample_too_long"
+                | "audio_too_long"
+                | "upload_file_size_exceeded"
+                | "file_too_large",
+            ) => bail!("ElevenLabs: превышена длина или размер образца"),
+            Some("invalid_voice_name" | "invalid_name") => bail!("ElevenLabs отклонил имя голоса"),
+            Some("invalid_audio_format" | "invalid_audio" | "invalid_sample") => {
+                bail!("ElevenLabs отклонил формат записи")
+            }
             Some("voice_verification_required") => bail!("ElevenLabs требует подтверждения голоса"),
-            _ => {}
+            _ => {
+                let message = detail["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if message.contains("voice")
+                    && (message.contains("limit") || message.contains("maximum"))
+                {
+                    bail!(
+                        "Достигнут лимит провайдера на голоса. Проверь подписку и число доступных мест."
+                    )
+                }
+                if message.contains("file size")
+                    || message.contains("too large")
+                    || message.contains("duration")
+                {
+                    bail!("Провайдер отклонил размер или длительность образца.")
+                }
+            }
         }
     }
     match status.as_slice() {
@@ -221,6 +261,15 @@ fn no_error_body_or_redirect() {
 #[cfg(test)]
 mod metering_tests {
     use super::*;
+    #[test]
+    fn voice_slot_errors_do_not_echo_the_response() {
+        let err = unpack(
+            br#"{"detail":{"status":"voice_limit_reached","message":"secret"}}400"#.to_vec(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("voice_limit_reached") && !err.contains("secret"));
+    }
     #[test]
     fn permission_errors_do_not_echo_the_response() {
         let error = unpack(

@@ -40,10 +40,12 @@ impl Studio {
         let id = v["id"].as_str().unwrap_or("");
         let p = self.project.lock().unwrap();
         let gallery = self.speakers.lock().unwrap().view(&p);
-        let entry = p.get(id);
+        let reference = p.get(id).is_some_and(|e| e.voice_reference);
+        drop(p);
         Ok(json!({
             "voices":gallery.names,"speaker":gallery.labels.get(id),
-            "reference":entry.is_some_and(|e|e.voice_reference),
+            "reference":reference,
+            "cast":crate::story_cast::roster(self,&gallery)?,
             "analyzed":gallery.labels.values().filter(|l|l.active_ms.is_some()).count()
         }))
     }
