@@ -145,6 +145,8 @@ export interface Job {
   path: string | null
   created: number
   stoppable: boolean
+  priority?: number
+  attempts?: number
   stop_requested: boolean
 }
 export interface Info {

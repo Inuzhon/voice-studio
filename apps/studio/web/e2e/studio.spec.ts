@@ -57,6 +57,13 @@ async function fixture(page: Page) {
         revision: '1',
       },
       save: { revision: '2', draft },
+      chapterPlan: {
+        digest: 'fixture',
+        count: 3,
+        variants: 9,
+        preview: lines.map((row) => ({ wave: row.wave, actor: '', text: row.ru })),
+      },
+      chapterRun: 'test-chapter',
       jobs: [],
       changes: null,
       voices: [],
@@ -89,6 +96,59 @@ async function fixture(page: Page) {
   })
   return drafts
 }
+test('предпросмотр главы сбрасывается при изменении лимита, запуск требует подтверждения', async ({
+  page,
+}) => {
+  test.skip(live, 'Только изолированный каталог')
+  await fixture(page)
+  let submissions = 0
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api') && req.postDataJSON()?.op === 'chapterRun') submissions++
+  })
+  await page.goto('/')
+  await page.getByTitle('Записать серию').click()
+  await page.getByLabel('Повторять слабые пробы и выбирать лучший дубль').check()
+  await page.getByRole('button', { name: 'По главе' }).click()
+  const preview = page.getByRole('button', { name: 'Предпросмотр главы' })
+  await preview.click()
+  await expect(page.getByText('Максимум проб · 9')).toBeVisible()
+  await page.getByLabel('Лимит реплик').fill('3')
+  await expect(preview).toBeVisible()
+  await preview.click()
+  const start = page.getByRole('button', { name: 'В очередь · 3' })
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await start.click()
+  await expect(start).toBeEnabled()
+  expect(submissions).toBe(0)
+  page.once('dialog', (dialog) => dialog.accept())
+  await start.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(submissions).toBe(1)
+})
+test('приоритет ожидающей серии меняется в очереди', async ({ page }) => {
+  test.skip(live, 'Только изолированный каталог')
+  await fixture(page)
+  let priority = -1
+  await page.route('**/api', async (route) => {
+    const body = route.request().postDataJSON()
+    if (body.op === 'jobs')
+      return route.fulfill({
+        json: [{ key: 'test', title: 'Тестовая серия', created: 1, state: 'waiting', priority }],
+      })
+    if (body.op === 'priority' && body.job === 'test') {
+      priority = body.priority
+      return route.fulfill({ json: true })
+    }
+    return route.fallback()
+  })
+  await page.goto('/')
+  await page.getByTitle('Очередь', { exact: true }).click()
+  const control = page.getByRole('combobox', { name: 'Приоритет', exact: true })
+  await expect(control).toHaveValue('-1')
+  await control.selectOption('1')
+  await expect(control).toHaveValue('1')
+  expect(priority).toBe(1)
+})
 test('каталог, автосохранение и возврат к реплике', async ({ page }) => {
   test.skip(live, 'Проверка правок только в тестовом каталоге')
   const drafts = await fixture(page)

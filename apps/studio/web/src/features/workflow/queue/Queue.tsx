@@ -39,6 +39,26 @@ export function Queue() {
               </span>
             </div>
             <strong>{job.title}</strong>
+            {owner && job.state === 'waiting' && job.priority != null && (
+              <label className="wf-between">
+                Приоритет
+                <select
+                  disabled={busy}
+                  value={job.priority}
+                  onChange={(e) => {
+                    const priority = Number(e.target.value)
+                    void run(async () => {
+                      await api('priority', { job: job.key, priority })
+                      await useStudio.getState().refresh()
+                    })
+                  }}
+                >
+                  <option value={1}>Высокий</option>
+                  <option value={0}>Обычный</option>
+                  <option value={-1}>Фоновый</option>
+                </select>
+              </label>
+            )}
             {job.message && <p>{job.message}</p>}
             {owner && job.path && <code>{job.path}</code>}
             <div className="wf-actions">

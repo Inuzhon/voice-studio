@@ -6,6 +6,7 @@ import { acceptsDirection } from './catalog'
 import { asDraft, readyToRecord, submit } from './record'
 import { useGeneration } from './store'
 import { useTask } from './hooks'
+import { ChapterBatch } from './ChapterBatch'
 
 const toggle = (current: string[], id: string) =>
   current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
@@ -19,6 +20,7 @@ export function BatchDialog({ close }: { close: () => void }) {
   const [picked, setPicked] = useState<string[]>(active ? [active.id] : [])
   const [engines, setEngines] = useState<string[]>([cloud?.provider ?? engine])
   const [cast, setCast] = useState(false)
+  const [byChapter, setByChapter] = useState(false)
   const [rounds, setRounds] = useState(3)
   const [target, setTarget] = useState(80)
   const [floor, setFloor] = useState(35)
@@ -26,6 +28,12 @@ export function BatchDialog({ close }: { close: () => void }) {
   const [progress, setProgress] = useState('')
   const remote = cloud && engines.includes(cloud.provider) ? cloud : null
   const casting = !remote && cast
+  const canPlan =
+    casting &&
+    info?.team.me.role === 'owner' &&
+    engines.length > 0 &&
+    engines.every((id) => Object.hasOwn(info.models, id))
+  const chapterMode = canPlan && byChapter
   const options = {
     ...info?.models,
     ...(cloud
@@ -150,56 +158,77 @@ export function BatchDialog({ close }: { close: () => void }) {
               </label>
             </div>
             <small>
-              GigaAM проверит слова. Ноль баллов запускает все круги. До{' '}
-              {engines.length * lines.length * rounds} дублей.
+              GigaAM проверит слова. Ноль баллов запускает все круги.
+              {!chapterMode && ' До ' + engines.length * lines.length * rounds + ' дублей.'}
             </small>
           </section>
         )}
-        <div className="gen-between">
-          <b>
-            Реплики · {lines.length} / {items.length}
-          </b>
-          <div className="gen-chips">
-            <button onClick={() => setPicked(items.map((x) => x.id))}>Все</button>
-            <button onClick={() => setPicked(items.filter((x) => !x.item.takes).map((x) => x.id))}>
-              Без дублей
+        {canPlan && (
+          <div className="gen-chips" role="group" aria-label="Выбор реплик">
+            <button aria-pressed={!byChapter} onClick={() => setByChapter(false)}>
+              Вручную
             </button>
-            <button onClick={() => setPicked([])}>Снять</button>
+            <button aria-pressed={byChapter} onClick={() => setByChapter(true)}>
+              По главе
+            </button>
           </div>
-        </div>
-        <div className="gen-list">
-          {items.map((x) => (
-            <label key={x.id} className="gen-check gen-line">
-              <input
-                type="checkbox"
-                checked={picked.includes(x.id)}
-                onChange={() => setPicked((current) => toggle(current, x.id))}
-              />
-              <span className="gen-grow">
-                <small>
-                  {x.item.row.wave} · {x.draft.actor || x.item.row.hint}
-                </small>
-                {x.draft.text}
-              </span>
-            </label>
-          ))}
-        </div>
-        {count > 100 && <small className="warn">За один раз можно добавить до 100 заданий.</small>}
-        <button
-          className="btn primary"
-          disabled={locked || !active}
-          onClick={() =>
-            run(async () => {
-              try {
-                await enqueue()
-              } finally {
-                setProgress('')
+        )}
+        {chapterMode ? (
+          <ChapterBatch
+            casting={{ engines, rounds, target, voice_min: floor }}
+            busy={busy}
+            run={run}
+            close={close}
+          />
+        ) : (
+          <>
+            <div className="gen-between">
+              <b>
+                Реплики · {lines.length} / {items.length}
+              </b>
+              <div className="gen-chips">
+                <button onClick={() => setPicked(items.map((x) => x.id))}>Все</button>
+                <button onClick={() => setPicked(items.filter((x) => !x.item.takes).map((x) => x.id))}>
+                  Без дублей
+                </button>
+                <button onClick={() => setPicked([])}>Снять</button>
+              </div>
+            </div>
+            <div className="gen-list">
+              {items.map((x) => (
+                <label key={x.id} className="gen-check gen-line">
+                  <input
+                    type="checkbox"
+                    checked={picked.includes(x.id)}
+                    onChange={() => setPicked((current) => toggle(current, x.id))}
+                  />
+                  <span className="gen-grow">
+                    <small>
+                      {x.item.row.wave} · {x.draft.actor || x.item.row.hint}
+                    </small>
+                    {x.draft.text}
+                  </span>
+                </label>
+              ))}
+            </div>
+            {count > 100 && <small className="warn">За один раз можно добавить до 100 заданий.</small>}
+            <button
+              className="btn primary"
+              disabled={locked || !active}
+              onClick={() =>
+                run(async () => {
+                  try {
+                    await enqueue()
+                  } finally {
+                    setProgress('')
+                  }
+                })
               }
-            })
-          }
-        >
-          {busy ? progress || 'Подготовка…' : 'В очередь · ' + count}
-        </button>
+            >
+              {busy ? progress || 'Подготовка…' : 'В очередь · ' + count}
+            </button>
+          </>
+        )}
       </fieldset>
     </Modal>
   )
