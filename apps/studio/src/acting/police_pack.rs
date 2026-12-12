@@ -57,6 +57,33 @@ fn score(v: &Value) -> Result<f64> {
     let words = v["words"].as_f64().context("Нет расшифровки")?;
     Ok((pace - 1.10).max(0.) * 100. + (100. - words) * 0.45)
 }
+fn eligible(v: &Value, chase: bool) -> Result<bool> {
+    let (max_tempo, min_words) = if chase { (1.25, 85.) } else { (1.35, 65.) };
+    Ok(!v["transcript"].as_str().unwrap_or("").is_empty()
+        && v["tempo"].as_f64().context("Нет темпа")? <= max_tempo
+        && v["words"].as_f64().context("Нет оценки")? >= min_words)
+}
+fn radio_pitch(st: &Studio, dir: &Path, v: &mut Value) -> Result<()> {
+    let id = crate::arg(v, "id")?;
+    let reference = st.original(id)?;
+    let a = audio::read(&reference)?;
+    let b = audio::read(&dir.join(format!("listen/{id}.wav")))?;
+    let d = delivery::compare_radio(&a, &b)?;
+    if let (Some(x), Some(y)) = (d.original.median_hz, d.take.median_hz)
+        && d.original.active_ms >= 500
+        && d.take.active_ms >= 500
+        && x > 0
+        && y > 0
+    {
+        v["hz"] = json!([x, y]);
+        v["pitch_delta"] = json!(12. * (y as f64 / x as f64).log2().abs());
+    }
+    Ok(())
+}
+fn rank(v: &Value, chase: bool) -> Result<f64> {
+    let penalty = if eligible(v, chase)? { 0. } else { 10000. };
+    Ok(penalty + score(v)? + v["pitch_delta"].as_f64().unwrap_or(0.) * 3.)
+}
 pub(super) fn build(st: &Studio, dir: &Path, second: &str) -> Result<()> {
     let first = read_set(st, dir)?;
     let alt_dir = st.config.root.join("acting").join(second);
@@ -90,10 +117,18 @@ pub(super) fn build(st: &Studio, dir: &Path, second: &str) -> Result<()> {
             "Проверь выбор {}",
             row.label
         );
-        if let Some(candidate) = other {
+        let chase = police::chase(row);
+        if let Some(mut candidate) = other {
             credits += candidate["cost"].as_u64().context("Нет квитанции")?;
+            if chase && v["radio32"] == true && candidate["radio32"] == true {
+                radio_pitch(st, dir, &mut v)?;
+                radio_pitch(st, &alt_dir, &mut candidate)?;
+                let before = v["pitch_delta"].clone();
+                v["first_pitch"] = before.clone();
+                candidate["first_pitch"] = before;
+            }
             if decision.as_deref() == Some("retake")
-                || (decision.is_none() && score(&candidate)? + 1. < score(&v)?)
+                || (decision.is_none() && rank(&candidate, chase)? + 1. < rank(&v, chase)?)
             {
                 v = candidate;
                 from = &alt_dir;
@@ -101,20 +136,44 @@ pub(super) fn build(st: &Studio, dir: &Path, second: &str) -> Result<()> {
         }
         v["retake"] = json!(from != dir);
         v["before"] = original_tempo;
+        // Short chase calls need intelligible numbers and directions even at speed.
         let accept = decision.as_deref() != Some("skip")
             && !v["transcript"].as_str().unwrap_or("").is_empty()
             && (decision.is_some()
-                || (v["tempo"].as_f64().context("Нет темпа")? <= 1.35
-                    && v["words"].as_f64().context("Нет оценки")? >= 65.));
+                || (eligible(&v, chase)?
+                    && v["pitch_delta"].as_f64().is_none_or(|delta| delta <= 6.)));
         let mut route = index(st, &id)?;
         let sound = wav(&from.join(format!("listen/{id}.wav")), route.samples)?;
         let hash = blake3::hash(&sound).to_string();
         ensure!(v["hash"] == hash, "Изменён WAV");
         put(&target.join(format!("takes/{hash}.wav")), &sound)?;
-        put(
-            &target.join(format!("originals/{id}.wav")),
-            &wav(&st.original(&id)?, route.samples)?,
-        )?;
+        if v["radio32"] == true {
+            // Offline audition uses the game's playback speed. Only the exact
+            // decoder-sized buffer belongs in the runtime table.
+            for (key, src) in [
+                (&id, st.original(&id)?),
+                (&hash, from.join(format!("listen/{id}.wav"))),
+            ] {
+                let mut bytes = std::io::Cursor::new(Vec::new());
+                let spec = hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 32000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                };
+                let mut writer = hound::WavWriter::new(&mut bytes, spec)?;
+                for sample in audio::read(&src)? {
+                    writer.write_sample(sample)?;
+                }
+                writer.finalize()?;
+                put(&target.join(format!("radio/{key}.wav")), bytes.get_ref())?;
+            }
+        } else {
+            put(
+                &target.join(format!("originals/{id}.wav")),
+                &wav(&st.original(&id)?, route.samples)?,
+            )?;
+        }
         v["accepted"] = json!(accept);
         if accept {
             route.take = Some(hash);
@@ -303,7 +362,14 @@ fn one(st: &Studio, dir: &Path, t: &Trial) -> Result<Value> {
     ensure!(source.len() == row.samples as usize);
     let temp = tempfile::tempdir_in(dir)?;
     let raw = temp.path().join("raw.wav");
-    let pcm = audio::decode(&base.with_extension("mp3"), &raw, "anull", "mp3")?;
+    let radio32 = police::chase(row) && crate::chase::dispatch(&row.selector);
+    let rate = if radio32 { 32 } else { 48 };
+    let filter = if radio32 {
+        "aresample=32000,asetrate=48000"
+    } else {
+        "anull"
+    };
+    let pcm = audio::decode(&base.with_extension("mp3"), &raw, filter, "mp3")?;
     let m = audio::measure(&pcm);
     let start = m.lead_ms.saturating_sub(35) * 48;
     let end = pcm.len() - m.tail_ms.saturating_sub(55) * 48;
@@ -352,7 +418,14 @@ fn one(st: &Studio, dir: &Path, t: &Trial) -> Result<Value> {
     audio::write(&path, &out)?;
     let ready = wav(&path, row.samples)?;
     let hash = blake3::hash(&ready).to_string();
-    let transcript = match asr::transcribe(&st.config.root.join("gigaam"), &path, &t.text) {
+    let audition = if radio32 {
+        let out = temp.path().join("audition.wav");
+        audio::convert(&path, &out, "asetrate=32000,aresample=48000")?;
+        out
+    } else {
+        path
+    };
+    let transcript = match asr::transcribe(&st.config.root.join("gigaam"), &audition, &t.text) {
         Ok(x) => x.text,
         Err(e) if e.to_string() == "GigaAM не обнаружил речь" => String::new(),
         Err(e) => return Err(e),
@@ -368,7 +441,7 @@ fn one(st: &Studio, dir: &Path, t: &Trial) -> Result<Value> {
         true,
     )?;
     Ok(
-        json!({"id":t.id,"label":row.label,"key":t.key,"voice":t.role,"kind":police::family(&row.label),"tag":t.tag,"text":t.text,"ru":Draft::new(row).text,"en":row.en,"ms":row.samples/48,"input_ms":input.len()/48,"tempo":ratio.max(1.),"offset_ms":offset/48,"peak":after.peak,"words":words,"transcript":transcript,"hash":hash,"cost":meta["cost"]}),
+        json!({"id":t.id,"label":row.label,"key":t.key,"voice":t.role,"kind":police::category(row),"tag":t.tag,"text":t.text,"ru":Draft::new(row).text,"en":row.en,"radio32":radio32,"ms":row.samples/rate,"input_ms":input.len()/rate as usize,"tempo":ratio.max(1.),"offset_ms":offset/rate as usize,"peak":after.peak,"words":words,"transcript":transcript,"hash":hash,"cost":meta["cost"]}),
     )
 }
 pub(super) fn mix(st: &Studio, dir: &Path) -> Result<()> {

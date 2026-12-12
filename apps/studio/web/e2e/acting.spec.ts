@@ -1,5 +1,28 @@
 import { test, expect } from '@playwright/test'
 
+test('записи диспетчера воспроизводятся на частоте игры', async ({ page }) => {
+  const url = process.env.STUDIO_RADIO_REPORT
+  test.skip(!url, 'Нужен локальный пакет диспетчера')
+  await page.goto(url!)
+  const audio = page.locator('audio')
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.muted = true
+  })
+  await page.getByLabel('Категория').selectOption('radio')
+  const row = page.locator('article').first()
+  await expect(row).toBeVisible()
+  for (const name of ['▶ Оригинал', '▶ Русский']) {
+    await row.getByRole('button', { name }).click()
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0)
+    const duration = await audio.evaluate((el: HTMLAudioElement) => {
+      el.pause()
+      return el.duration
+    })
+    const seconds = Number((await row.locator('small').first().innerText()).match(/([\d.]+) с/)?.[1])
+    expect(Math.abs(duration - seconds)).toBeLessThan(0.02)
+  }
+})
+
 test('локальные пробы воспроизводятся без подключения к студии', async ({ page }) => {
   const url = process.env.STUDIO_REPORT
   test.skip(!url, 'Нужна готовая локальная подборка')

@@ -46,6 +46,34 @@ pub fn compare(original: &Path, ready: &Path) -> Result<Delivery> {
     ensure!(n == b.len(), "Для оценки подачи нужны дорожки одной длины");
     Ok(pair(first, analyse(&b), n))
 }
+/// Sample the pitch contour at the actual clock of the two radio banks.
+/// Linear interpolation is only for analysis. It never changes the playback PCM.
+pub fn compare_radio(a: &[i16], b: &[i16]) -> Result<Delivery> {
+    ensure!(a.len() == b.len() && !a.is_empty() && a.len() <= 180 * 32000);
+    fn upsample(x: &[i16]) -> Vec<i16> {
+        (0..(x.len() * 3).div_ceil(2))
+            .map(|k| {
+                let i = k * 2 / 3;
+                let v = i32::from(x[i]);
+                let w = i32::from(x[(i + 1).min(x.len() - 1)]);
+                (v + (w - v) * (k * 2 % 3) as i32 / 3) as i16
+            })
+            .collect()
+    }
+    let a = upsample(a);
+    Ok(pair(analyse(&a), analyse(&upsample(b)), a.len()))
+}
+#[test]
+fn authored_radio_rate_keeps_duration_and_pitch() -> Result<()> {
+    let pcm = (0..32000)
+        .map(|i| (10000. * (std::f64::consts::TAU * 150. * i as f64 / 32000.).sin()) as i16)
+        .collect::<Vec<_>>();
+    let d = compare_radio(&pcm, &pcm)?;
+    assert_eq!(d.original.duration_ms, 1000);
+    assert!(d.original.median_hz.is_some_and(|x| x.abs_diff(150) <= 3));
+    assert!(compare_radio(&pcm, &pcm[1..]).is_err());
+    Ok(())
+}
 /// Compare natural speech without retiming it. The two contours are normalized
 /// to the phrase length. Timing uses the original wall clock including tails.
 pub fn compare_raw(original: &Path, raw: &Path) -> Result<Delivery> {

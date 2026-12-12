@@ -215,7 +215,11 @@
           b.onclick = () => {
             document.querySelector('.active')?.classList.remove('active')
             b.classList.add('active')
-            player.src = original ? 'originals/' + x.id + '.wav' : 'takes/' + x.hash + '.wav'
+            player.src = x.radio32
+              ? 'radio/' + (original ? x.id : x.hash) + '.wav'
+              : original
+                ? 'originals/' + x.id + '.wav'
+                : 'takes/' + x.hash + '.wav'
             $('now').textContent = x.label + ' · ' + (original ? 'Оригинал' : 'Русский')
             player.play().catch((e) => {
               if (e.name !== 'AbortError') $('now').textContent = 'Не удалось открыть WAV'

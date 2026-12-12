@@ -1,4 +1,16 @@
 use super::*;
+
+#[test]
+fn choose_intelligible_calls_before_matching_pitch() -> Result<()> {
+    let mut a = json!({"tempo":1.1,"words":90.,"transcript":"Центр","pitch_delta":1.});
+    let mut b = a.clone();
+    b["pitch_delta"] = json!(5.);
+    assert!(rank(&a, true)? < rank(&b, true)?);
+    a["words"] = json!(77.);
+    assert!(rank(&a, true)? > rank(&b, true)?);
+    assert!(eligible(&a, false)? && !eligible(&a, true)?);
+    Ok(())
+}
 use voice_core::archive::Tools;
 use voice_project::catalog::Config;
 
