@@ -343,7 +343,7 @@ pub(crate) fn run(st: &Studio) -> Result<()> {
     let mut jobs = vec![];
     for c in pending {
         let role = c.role.as_str();
-        let voice = if matches!(role, "lucia" | "jason") {
+        let voice = if matches!(role, "lucia" | "jason" | "cal") {
             let r: Value = serde_json::from_slice(&fs::read(
                 st.config.root.join(format!("lead-cast/{role}-eleven.json")),
             )?)?;
