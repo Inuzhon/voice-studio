@@ -8,51 +8,14 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     fs,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Mutex,
 };
+pub use voice_project::team::{Author, Event, revision};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Author {
-    pub id: String,
-    pub name: String,
-    pub role: String,
-}
-impl Author {
-    pub fn owner(&self) -> bool {
-        self.id == "owner"
-    }
-    pub fn editor(&self) -> bool {
-        self.owner() || self.role == "editor"
-    }
-    pub fn allow(&self, v: &Value) -> Result<()> {
-        if self.owner() {
-            return Ok(());
-        }
-        match arg(v, "op")? {
-            "info" | "jobs" | "line" | "list" | "audio" | "parts" | "matches" | "voices"
-            | "review" | "feed" | "changes" | "compareList" | "compareAudio" | "liveStatus"
-            | "sceneList" | "sceneAudio" => Ok(()),
-            "profiles"
-                if matches!(
-                    v["action"].as_str().unwrap_or("list"),
-                    "list" | "page" | "compare"
-                ) =>
-            {
-                Ok(())
-            }
-            "save" | "montageDraft" | "preview" | "fragment" | "importPart" | "montage"
-            | "record" | "recognize" | "compareImport"
-                if self.editor() =>
-            {
-                Ok(())
-            }
-            _ => bail!("Недостаточно прав для этого действия"),
-        }
-    }
-}
 #[derive(Clone, Serialize, Deserialize)]
 struct Member {
     author: Author,
@@ -193,22 +156,6 @@ impl Access {
         )
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Event {
-    pub id: String,
-    pub author: Author,
-    pub time: u64,
-    pub kind: String,
-    pub note: String,
-    pub target: String,
-    pub draft: Option<Draft>,
-    pub previous: Option<Draft>,
-}
-pub fn revision(d: &Draft) -> String {
-    blake3::hash(&serde_json::to_vec(d).expect("serializable draft"))
-        .to_hex()
-        .to_string()
-}
 fn event(a: &Author, kind: &str, note: &str, target: &str) -> Event {
     Event {
         id: studio::id(),
@@ -346,4 +293,29 @@ pub fn feed(st: &Studio, v: &Value) -> Result<Value> {
     feed.sort_by_key(|x| std::cmp::Reverse(x.0));
     Ok(Value::Array(feed.into_iter().take(200).map(|(_,line,x,pending)|json!({"line":line,"event":x,"pending":pending,"wave":st.catalog.get(line).ok().map(|r|&r.wave)})).collect()))
 }
-use std::collections::BTreeSet;
+
+pub fn allow(author: &Author, v: &Value) -> Result<()> {
+    if author.owner() {
+        return Ok(());
+    }
+    match arg(v, "op")? {
+        "info" | "jobs" | "line" | "list" | "audio" | "parts" | "matches" | "voices" | "review"
+        | "feed" | "changes" | "compareList" | "compareAudio" | "liveStatus" | "sceneList"
+        | "sceneAudio" => Ok(()),
+        "profiles"
+            if matches!(
+                v["action"].as_str().unwrap_or("list"),
+                "list" | "page" | "compare"
+            ) =>
+        {
+            Ok(())
+        }
+        "save" | "montageDraft" | "preview" | "fragment" | "importPart" | "montage" | "record"
+        | "recognize" | "compareImport"
+            if author.editor() =>
+        {
+            Ok(())
+        }
+        _ => bail!("Недостаточно прав для этого действия"),
+    }
+}

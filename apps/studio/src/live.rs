@@ -802,7 +802,7 @@ mod tests {
             role: "reviewer".into(),
         };
         let query = json!({"op":"liveStatus","missing":true});
-        reviewer.allow(&query)?;
+        crate::team::allow(&reviewer, &query)?;
         assert_eq!(api(&st, &reviewer, &query)?["missing"]["items"], json!([]));
         let dir = root.join("live");
         let id = &st.catalog.rows[0].id;
@@ -901,8 +901,8 @@ mod tests {
                 name: "Участник".into(),
                 role: role.into(),
             };
-            member.allow(&status)?;
-            assert!(member.allow(&watch).is_err());
+            crate::team::allow(&member, &status)?;
+            assert!(crate::team::allow(&member, &watch).is_err());
             assert!(api(&st, &member, &watch).is_err());
             assert_eq!(api(&st, &member, &status)?["tracked"], 0);
         }

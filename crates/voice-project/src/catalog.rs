@@ -6,7 +6,12 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
 };
-use voice_core::archive::{Clip, Tools};
+use voice_analysis::{delivery::Delivery, similarity::Score};
+use voice_core::{
+    archive::{Clip, Tools},
+    audio::Metrics,
+};
+use voice_speech::asr::Transcript;
 
 pub struct Config {
     pub root: PathBuf,
@@ -209,22 +214,22 @@ pub struct Take {
     #[serde(default)]
     pub profile: Option<crate::profiles::Match>,
     #[serde(default)]
-    pub delivery: Option<crate::delivery::Delivery>,
+    pub delivery: Option<Delivery>,
     #[serde(default)]
     pub series: Option<String>,
     pub id: String,
     pub source: String,
     pub draft: Draft,
-    pub metrics: crate::audio::Metrics,
+    pub metrics: Metrics,
     pub created: u64,
     pub raw_ms: u64,
     pub ratio: f64,
     pub gain: f64,
     pub offset: u32,
     #[serde(default)]
-    pub transcript: Option<crate::asr::Transcript>,
+    pub transcript: Option<Transcript>,
     #[serde(default)]
-    pub similarity: Option<crate::similarity::Score>,
+    pub similarity: Option<Score>,
     #[serde(default)]
     pub reference: String,
 }

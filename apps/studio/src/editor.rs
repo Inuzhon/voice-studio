@@ -14,28 +14,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+pub use voice_project::editor::{Montage, Recipe, Step};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Step {
-    pub edit: splice::Edit,
-    #[serde(default)]
-    pub note: String,
-    /// Empty for transforms, otherwise "take:<id>" or "part:<id>".
-    #[serde(default)]
-    pub donor: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Recipe {
-    pub base: String,
-    pub steps: Vec<Step>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Montage {
-    pub recipe: Recipe,
-    pub reports: Vec<splice::Report>,
-    pub digest: String,
-}
 #[derive(Debug, Clone, Deserialize)]
 pub struct Publish {
     pub recipe: Recipe,
@@ -216,8 +196,12 @@ pub fn synth(
         _ => bail!("Неизвестная модель"),
     }
 }
-impl Recipe {
-    pub fn validate(&self, st: &Studio, line: &str) -> Result<PathBuf> {
+pub trait RecipeExt {
+    fn validate(&self, st: &Studio, line: &str) -> Result<PathBuf>;
+    fn render(&self, st: &Studio, line: &str, out: &Path) -> Result<Montage>;
+}
+impl RecipeExt for Recipe {
+    fn validate(&self, st: &Studio, line: &str) -> Result<PathBuf> {
         let base = take_path(st, line, &self.base)?;
         let samples = st.catalog.get(line)?.samples as usize;
         ensure!(
@@ -234,7 +218,7 @@ impl Recipe {
         }
         Ok(base)
     }
-    pub fn render(&self, st: &Studio, line: &str, out: &Path) -> Result<Montage> {
+    fn render(&self, st: &Studio, line: &str, out: &Path) -> Result<Montage> {
         let mut current = self.validate(st, line)?;
         let tmp = tempfile::tempdir_in(&st.config.root)?;
         let mut reports = Vec::new();

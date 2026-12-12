@@ -1,106 +1,23 @@
-//! CPU emotion classification. Retain the full distribution for comparisons.
+//! Studio emotion inspection and prologue recording workflows.
 use crate::{catalog::Draft, leads, profiles, studio::Studio};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::{BufRead, BufReader, Write},
-    path::Path,
-    process::{Child, Command, Stdio},
-    sync::{Mutex, mpsc},
-    time::Duration,
-};
+use std::{fs, path::Path};
+use voice_analysis::emotion::{self, direction, top};
+pub use voice_providers::prompt;
 
-struct Worker {
-    child: Child,
-    rx: mpsc::Receiver<String>,
+pub fn detect(st: &Studio, path: &Path) -> Result<Value> {
+    let dir = st.config.root.join("emotion");
+    let executable = crate::models::bundled("emotion/Emotion.exe")
+        .unwrap_or_else(|| dir.join("bin/Emotion.exe"));
+    emotion::detect(&dir, &executable, path)
 }
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-impl Worker {
-    fn start(dir: &Path) -> Result<Self> {
-        let mut cmd = Command::new(
-            crate::models::bundled("emotion/Emotion.exe")
-                .unwrap_or_else(|| dir.join("bin/Emotion.exe")),
-        );
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        let mut child = cmd
-            .arg(dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Установи emotion2vec+ по инструкции студии")?;
-        let out = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Self { child, rx })
-    }
-    fn analyze(&mut self, path: &Path) -> Result<Value> {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{}", path.display())?;
-        let data: Value = serde_json::from_str(
-            &self
-                .rx
-                .recv_timeout(Duration::from_secs(60))
-                .context("Нет ответа emotion2vec+")?,
-        )?;
-        ensure!(
-            data.as_object().is_some_and(|o| o.len() == 9),
-            "Не удалось определить эмоцию"
-        );
-        Ok(data)
-    }
-}
-static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
+
 fn write(path: &Path, data: &Value) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     serde_json::to_writer_pretty(&mut tmp, data)?;
     tmp.persist(path)?;
     Ok(())
-}
-pub fn detect(st: &Studio, path: &Path) -> Result<Value> {
-    let dir = st.config.root.join("emotion");
-    let cache = dir.join("scores-v1");
-    fs::create_dir_all(&cache)?;
-    let dest = cache.join(format!("{}.json", blake3::hash(&fs::read(path)?).to_hex()));
-    if let Ok(bytes) = fs::read(&dest) {
-        return Ok(serde_json::from_slice(&bytes)?);
-    }
-    let mut guard = WORKER.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.is_none() {
-        *guard = Some(Worker::start(&dir)?)
-    }
-    let data = match guard.as_mut().unwrap().analyze(path) {
-        Ok(d) => d,
-        Err(e) => {
-            *guard = None;
-            return Err(e);
-        }
-    };
-    write(&dest, &data)?;
-    Ok(data)
-}
-fn top(data: &Value) -> (&str, f64) {
-    data.as_object()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_f64().unwrap_or_default()))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap()
 }
 pub fn inspect(st: &Studio, id: &str) -> Result<Value> {
     let line = st.catalog.get(id)?;
@@ -109,7 +26,7 @@ pub fn inspect(st: &Studio, id: &str) -> Result<Value> {
         "Для анализа нужна отдельная реплика до 30 секунд"
     );
     let data = detect(st, &st.original(id)?)?;
-    let (label, p) = top(&data);
+    let (label, p) = top(&data)?;
     Ok(
         json!({"label":label,"score":p,"tag":direction(&line.label,label,p),"scores":data,"short":line.samples<48000}),
     )
@@ -172,7 +89,7 @@ fn scan(st: &Studio) -> Result<()> {
             let path = st.original(&line.id)?;
             let score = profiles::assess(st, crate::arg(&roles[character], "profile")?, &path)?;
             let emotion = detect(st, &path)?;
-            let (category, confidence) = top(&emotion);
+            let (category, confidence) = top(&emotion)?;
             Ok(
                 json!({"label":line.label,"id":line.id,"role":character,"text":text,"ms":line.samples/48,"score":score.percent,"mood":category,"p":confidence,"distribution":emotion}),
             )
@@ -209,80 +126,6 @@ pub fn run(st: &Studio) -> Result<()> {
         _ => anyhow::bail!("Укажи режим пролога"),
     }
 }
-// The classifier sees arousal but can confuse a panicked shout with laughter.
-pub fn direction(label: &str, mood: &str, p: f64) -> &'static str {
-    let scene = label.strip_prefix("INT_PROLO_").unwrap_or(label);
-    if scene.starts_with("INT_CHASE_") {
-        if scene.contains("TIGER") || scene.contains("GOTOPOS2_S") {
-            return "whispers";
-        }
-        return if mood == "angry" && p >= 0.65 {
-            "shouts"
-        } else {
-            "urgent"
-        };
-    }
-    if scene.starts_with("CIV_NO_")
-        || scene.starts_with("THREATEN_")
-        || scene.starts_with("CARJACK")
-        || scene == "LI_STICKUP_1"
-    {
-        return if scene.ends_with("L_09") || scene.ends_with("L_10") {
-            "nervous"
-        } else if mood == "angry" && p >= 0.65 {
-            "shouts"
-        } else {
-            "angry"
-        };
-    }
-    if scene.starts_with("DYE_") || scene.starts_with("NO_VISION") {
-        return "panicked";
-    }
-    if scene.starts_with("VEH_CRASH") || scene.starts_with("TRY_RTRN") {
-        return "frustrated";
-    }
-    if scene.starts_with("ES_REACT") || scene.starts_with("SEECOP") || scene == "COPSPOT2_L_1" {
-        return if scene.ends_with("REACT1_L_03") {
-            "sarcastic"
-        } else if mood == "angry" {
-            "frustrated"
-        } else {
-            "anxious"
-        };
-    }
-    if scene.starts_with("CINE_COP_") {
-        return if matches!(
-            scene,
-            "CINE_COP_PICKUP1_1"
-                | "CINE_COP_PICKUP1_3"
-                | "CINE_COP_PICKUP2_2"
-                | "CINE_COP_PICKUP2_4"
-        ) {
-            "out of breath"
-        } else {
-            "stern"
-        };
-    }
-    if scene.starts_with("LI_MCS4_") || scene.contains("SIT_L_") {
-        return "calm";
-    }
-    if scene.starts_with("COMMON") && scene.contains("_NEG_") && mood == "happy" {
-        return "sarcastic";
-    }
-    if p < 0.58 {
-        return "";
-    }
-    match mood {
-        "angry" => "angry",
-        "sad" => "sad",
-        "fearful" => "scared",
-        "happy" => "happy",
-        "surprised" => "surprised",
-        "disgusted" => "disgusted",
-        _ => "",
-    }
-}
-
 fn casting(label: &str, score: f64) -> Option<&'static str> {
     if label.starts_with("INT_CHASE_") {
         return (score >= 39. || label == "INT_CHASE_TIGER_J_1").then_some("jason");
@@ -344,13 +187,6 @@ fn casting(label: &str, score: f64) -> Option<&'static str> {
         return Some("George");
     }
     None
-}
-pub fn prompt(text: &str, tag: &str) -> String {
-    if tag.is_empty() {
-        text.to_owned()
-    } else {
-        format!("[{tag}] {text}")
-    }
 }
 fn render(st: &Studio) -> Result<()> {
     use crate::{arg, cloud, team::Author};
@@ -532,7 +368,7 @@ fn fit(st: &Studio, roles: &[Value; 2], job: &Value, raw: &Path, folder: &Path) 
     let accept = errors == 0 && result.ratio <= 1.38 && ratio >= 0.44;
     Ok(
         json!({"id":id,"role":role,"label":line.label,"text":text,"asr":transcript.text,"errors":errors,"words":words.len(),
-        "ratio":ratio,"profile":profile,"mood":top(&before),"output":top(&after),"tag":job["tag"],"hash":digest,
+        "ratio":ratio,"profile":profile,"mood":top(&before)?,"output":top(&after)?,"tag":job["tag"],"hash":digest,
         "rms":result.metrics.rms,"peak":result.metrics.peak,"accept":accept}),
     )
 }
@@ -584,13 +420,7 @@ fn evaluate(st: &Studio) -> Result<()> {
     Ok(())
 }
 #[test]
-fn acting_cues_follow_context() {
-    assert_eq!(direction("INT_PROLO_LI_STICKUP_1", "angry", 0.9), "shouts");
-    assert_eq!(
-        direction("INT_PROLO_DYE_ALARM2_L_1", "happy", 0.9),
-        "panicked"
-    );
-    assert_eq!(direction("SOME_LINE", "happy", 0.4), "");
+fn prompts_include_direction_when_present() {
     assert_eq!(prompt("Тихо.", "whispers"), "[whispers] Тихо.");
     assert_eq!(prompt("Тихо.", ""), "Тихо.");
 }

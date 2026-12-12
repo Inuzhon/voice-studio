@@ -1,7 +1,9 @@
 use crate::{
     audio::{self, Settings},
     catalog::{self, Catalog, Config, Draft, Entry, Project, Take},
-    delivery, editor, profiles, vox, zonos,
+    delivery,
+    editor::{self, RecipeExt},
+    profiles, vox, zonos,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -705,7 +707,7 @@ impl Studio {
             for (i, t) in e.takes.iter().enumerate() {
                 rows.push(
                     json!({"line":line,"wave":row.wave,"actor":e.draft.actor,"num":i+1,"id":t.id,
-                    "source":t.source,"text":t.draft.text,"chosen":e.selected.as_ref()==Some(&t.id),"rank":delivery::rank(t),"profile":t.profile,"series":t.series,
+                    "source":t.source,"text":t.draft.text,"chosen":e.selected.as_ref()==Some(&t.id),"rank":voice_project::ranking::rank(t),"profile":t.profile,"series":t.series,
                     "exact":t.transcript.as_ref().map(|r|r.exact),"similarity":t.similarity}),
                 );
             }
@@ -968,7 +970,7 @@ impl Studio {
                     Ok(t) => {
                         completed += 1;
                         let exact = t.transcript.as_ref().is_some_and(|s| s.exact);
-                        let rank = delivery::rank(&t);
+                        let rank = voice_project::ranking::rank(&t);
                         let voice = if cast.reference.starts_with("profile:") {
                             t.profile.as_ref().map(|p| p.percent)
                         } else {

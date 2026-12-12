@@ -3,7 +3,7 @@
 use crate::{
     audio,
     catalog::{self, Config, Take},
-    editor::{self, Fragment, Montage},
+    editor::{self, Fragment, Montage, RecipeExt},
     studio::{Job, Studio},
 };
 use anyhow::{Context, Result, ensure};
@@ -524,10 +524,10 @@ fn team_identity_draft_isolation_and_optimistic_review() -> Result<()> {
     );
     assert!(invite("ДИНА", "reviewer").is_err());
     for op in ["folder", "choose", "stop", "build", "cancel", "members"] {
-        assert!(a.allow(&json!({"op":op})).is_err());
+        assert!(team::allow(&a, &json!({"op":op})).is_err());
     }
-    assert!(a.allow(&json!({"op":"profiles","action":"save"})).is_err());
-    assert!(b.allow(&json!({"op":"save"})).is_err());
+    assert!(team::allow(&a, &json!({"op":"profiles","action":"save"})).is_err());
+    assert!(team::allow(&b, &json!({"op":"save"})).is_err());
     let base = team::revision(&st.project.lock().unwrap()[&f.line].draft);
     let request = |s: &str| json!({"op":"save","id":f.line,"base":base,"draft":{"text":s},"author":"Чужое имя"});
     let first = team::write(st, &a, &request("Первый"), true)?;

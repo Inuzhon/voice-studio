@@ -14,7 +14,7 @@ fn no_implicit_billing() {
     let owner = user("owner");
     let editor = user("writer");
     let op = json!({"op":"provider","action":"catalog","provider":ROUTER});
-    assert!(editor.allow(&op).is_err());
+    assert!(crate::team::allow(&editor, &op).is_err());
     assert!(manage(&editor, &op).is_err());
     let mut req = json!({"cloud":{"model":"a/b","voice":"Kore","format":"wav"}});
     assert!(prepare(&owner, ROUTER, &req, "текст").is_err());

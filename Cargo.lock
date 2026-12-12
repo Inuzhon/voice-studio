@@ -640,6 +640,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "voice-analysis"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "hound",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "voice-core",
+ "voice-speech",
+]
+
+[[package]]
 name = "voice-core"
 version = "0.2.0"
 dependencies = [
@@ -669,6 +683,24 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "voice-core",
+]
+
+[[package]]
+name = "voice-project"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "fs2",
+ "hound",
+ "rand",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "voice-analysis",
+ "voice-core",
+ "voice-speech",
 ]
 
 [[package]]
@@ -712,7 +744,9 @@ dependencies = [
  "sha2",
  "tempfile",
  "tiny_http",
+ "voice-analysis",
  "voice-core",
+ "voice-project",
  "voice-providers",
  "voice-speech",
  "windows-sys",

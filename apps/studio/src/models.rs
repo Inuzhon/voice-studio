@@ -517,7 +517,7 @@ mod tests {
                 name: "guest".into(),
                 role: role.into(),
             };
-            assert!(user.allow(&request).is_err());
+            assert!(crate::team::allow(&user, &request).is_err());
         }
         assert!(api(d.path(), &request).is_err());
         assert_eq!(missing(d.path()), 6);

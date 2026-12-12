@@ -1,7 +1,5 @@
-mod catalog;
 mod cloud;
 mod comparison;
-mod delivery;
 mod editor;
 #[cfg(test)]
 mod editor_tests;
@@ -12,13 +10,13 @@ mod models;
 mod night;
 mod profiles;
 mod similarity;
-mod splice;
-mod story;
 mod studio;
 mod team;
 mod vox;
 mod web;
+use voice_analysis::{delivery, splice};
 use voice_core::audio;
+use voice_project::catalog;
 use voice_speech::{asr, zonos};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -238,7 +236,11 @@ fn api(
                 });
             let trash=std::mem::take(&mut entry.trash).into_iter().filter(|_|author.owner())
                 .map(|t|json!({"id":t.id,"source":t.source,"created":t.created,"text":t.draft.text})).collect::<Vec<_>>();
-            let ranks: Vec<_> = entry.takes.iter().map(delivery::rank).collect();
+            let ranks: Vec<_> = entry
+                .takes
+                .iter()
+                .map(voice_project::ranking::rank)
+                .collect();
             let published = st.library.lock().unwrap().lines.get(id).cloned();
             Ok(
                 json!({"row":r,"entry":entry,"published":published,"trash":trash,"ranks":ranks,"revision":team::revision(&entry.draft)}),
@@ -421,7 +423,7 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
     } else {
         (serde_json::from_slice(&body)?, None)
     };
-    author.allow(&v)?;
+    team::allow(&author, &v)?;
     if v["op"] == "sceneAudio" {
         return Ok(("audio/wav", live::library::clip(st, arg(&v, "id")?)?));
     }
