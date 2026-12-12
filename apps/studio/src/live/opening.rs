@@ -14,6 +14,8 @@ struct Cue {
     end: usize,
     role: String,
     tag: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    changes: Vec<(usize, String)>,
     text: String,
 }
 impl Cue {
@@ -29,7 +31,24 @@ impl Cue {
             .to_owned()
     }
     fn prompt(&self) -> String {
-        emotion::prompt(&self.text, &self.tag)
+        if self.changes.is_empty() {
+            return emotion::prompt(&self.text, &self.tag);
+        }
+        let mut line = String::new();
+        let mut changes = self.changes.iter().peekable();
+        let mut index = 0;
+        let mut space = true;
+        for ch in self.text.chars() {
+            if space && !ch.is_whitespace() {
+                if let Some((_, direction)) = changes.next_if(|(at, _)| *at == index) {
+                    line.push_str(&format!("[{direction}] "));
+                }
+                index += 1;
+            }
+            line.push(ch);
+            space = ch.is_whitespace();
+        }
+        emotion::prompt(&line, &self.tag)
     }
 }
 fn parse(s: &str) -> Result<Vec<Cue>> {
@@ -66,8 +85,30 @@ fn parse(s: &str) -> Result<Vec<Cue>> {
         };
         let (tag, version) = delivery.split_once('#').unwrap_or((delivery, ""));
         ensure!(version.bytes().all(|b| b.is_ascii_alphanumeric()) && version.len() <= 16);
+        let mut marks = tag.split('+');
+        let tag = marks.next().unwrap_or_default();
+        let mut changes = Vec::new();
+        let mut last = 0;
+        for mark in marks {
+            let (index, direction) = mark.split_once(':').context("Укажи номер слова и подачу")?;
+            let index: usize = index.parse()?;
+            ensure!(
+                index > last
+                    && index < p[5].split_whitespace().count()
+                    && changes.len() < 8
+                    && (1..=32).contains(&direction.len())
+                    && direction
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b == b'_')
+                    && direction.bytes().any(|b| b.is_ascii_lowercase()),
+                "Проверь смену подачи {mark}"
+            );
+            changes.push((index, direction.replace('_', " ")));
+            last = index;
+        }
         cues.push(Cue {
             trim,
+            changes,
             version: version.to_owned(),
             bank: p[0].into(),
             start,
@@ -343,7 +384,7 @@ pub(crate) fn run(st: &Studio) -> Result<()> {
     let mut jobs = vec![];
     for c in pending {
         let role = c.role.as_str();
-        let voice = if matches!(role, "lucia" | "jason" | "cal") {
+        let voice = if matches!(role, "lucia" | "jason" | "cal" | "donnie") {
             let r: Value = serde_json::from_slice(&fs::read(
                 st.config.root.join(format!("lead-cast/{role}-eleven.json")),
             )?)?;
@@ -418,6 +459,21 @@ pub(crate) fn run(st: &Studio) -> Result<()> {
 
 mod tracks;
 use tracks::mix;
+
+#[test]
+fn delivery_changes_preserve_subtitle_and_spacing() -> Result<()> {
+    let c =
+        parse("intro 0 2000 donnie shouts+2:catches_breath+4:mutters#2 Ну да!  Снова здесь. Да…")?;
+    assert_eq!(c[0].text, "Ну да!  Снова здесь. Да…");
+    assert_eq!(
+        c[0].prompt(),
+        "[shouts] Ну да!  [catches breath] Снова здесь. [mutters] Да…"
+    );
+    for spec in ["-+0:angry", "-+2:angry", "-+1:a+1:b", "-+1:[]", "-+1:___"] {
+        assert!(parse(&format!("intro 0 1000 donnie {spec} Снова здесь.")).is_err());
+    }
+    Ok(())
+}
 
 #[test]
 fn cue_bounds_and_order_are_per_track() {
