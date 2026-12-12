@@ -21,6 +21,8 @@
 <aside id="library">
 <div class="libHead">
 <div class="heading"><h2>Реплики</h2><span class="mono" id="count"></span><button id="beginStory" title="Открыть начало первой главы и сбросить фильтры">С начала</button></div>
+<div id="gameLibrary"><button id="inGame" title="Все подключённые отдельные реплики">В игре</button><button id="cutscenes">Сцены</button><button id="gaps" title="Открыть журнал пропущенных реплик">Пропуски</button></div>
+<div class="warn" id="libraryWarning" hidden></div>
 <div class="pair">
 <select id="storyOrder" aria-label="Порядок реплик"><option value="story">По сюжету</option><option value="heard">Как в игре</option><option value="catalog">По каталогу</option></select>
 <select id="chapter" aria-label="Глава"><option value="">Все главы</option><option value="mapped">С главой</option><option value="1">Глава 1</option><option value="2">Глава 2</option><option value="3">Глава 3</option><option value="4">Глава 4</option><option value="5">Глава 5</option><option value="unknown">Без главы</option></select></div>
@@ -29,7 +31,7 @@
 <label class="check" id="directBox"><input id="direct" type="checkbox">Только точные привязки глав</label>
 <div class="search"><span data-icon="search"></span><input type="search" id="query" placeholder="Текст, сцена, персонаж…" autocomplete="off"><kbd>/</kbd></div>
 <div class="pair"><select id="filter" title="Статус">
-<option value="single">Со звуком</option><option value="star">Избранное</option><option value="takes">Есть дубли</option><option value="ready">Приняты</option><option value="todo">В работе</option><option value="ambiguous">Совпадения</option><option value="missing">Без звука</option><option value="all">Все строки</option></select>
+<option value="single">Со звуком</option><option value="published">В игре</option><option value="star">Избранное</option><option value="takes">Есть дубли</option><option value="ready">Приняты</option><option value="todo">В работе</option><option value="ambiguous">Совпадения</option><option value="missing">Без звука</option><option value="all">Все строки</option></select>
 <select id="bank" title="Звуковой банк"><option value="">Все банки</option></select></div>
 </div>
 <nav id="rows"></nav>

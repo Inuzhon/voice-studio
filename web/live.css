@@ -2,6 +2,20 @@
 #liveBtn svg { width:14px; height:14px }
 #liveBtn.hasMark::after { content:''; width:7px; height:7px; border-radius:50%; background:var(--mint) }
 #livePanel { margin-top:12px }
+#gameLibrary { display:flex; gap:5px; margin:4px 0 10px }
+#gameLibrary button { flex:1; white-space:nowrap; padding:6px 3px; font-size:12px }
+#gameLibrary #inGame,#gameLibrary #cutscenes { color:var(--mint) }
+#gameLibrary .connected::before { content:'● '; color:var(--mint) }
+#liveStats { line-height:1.55; margin:6px 0 }
+#liveMissNow { white-space:normal; height:auto; padding:9px; color:var(--gold) }
+#sceneLibrary { display:grid; gap:10px; grid-template-columns:1fr 1fr; margin-top:16px }
+#sceneLibrary select,#sceneLibrary input { min-width:0 }
+#clipPlayer,#sceneRows { width:100%; grid-column:1/-1 }
+#sceneRows { overflow:auto; max-height:52vh }
+#sceneRows .liveMiss { display:grid; justify-content:stretch; gap:5px; width:100%; height:auto; text-align:left; white-space:normal; padding:10px 12px; line-height:1.4; background:transparent; border:1px solid transparent; border-top-color:var(--edge) }
+#sceneRows .liveMiss:is(:hover,:focus-visible) { background:var(--lit); border-color:var(--mint) }
+#sceneRows .liveMiss small { color:var(--mint) }
+#sceneRows .playing { box-shadow:inset 3px 0 var(--gold); background:#ffbe4a14 }
 #livePanel .liveRow, #livePanel .liveActions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px }
 #liveTotals { color:var(--mint); font-weight:600 }
 #liveRefresh { padding:5px 10px }

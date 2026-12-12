@@ -40,7 +40,7 @@ async function api(op,args={},file){
     if(!localKey&&/приглашени/i.test(msg))window.requestLogin?.(msg);
     throw Error(msg);
   }
-  if(op==='audio'||op==='pilotAudio'||op==='compareAudio'||op==='elevenPreview')return r.blob();
+  if(op==='audio'||op==='pilotAudio'||op==='compareAudio'||op==='elevenPreview'||op==='sceneAudio')return r.blob();
   if(op==='preview')return r.arrayBuffer();
   return r.json();
 }
@@ -112,6 +112,7 @@ function renderList(){
   list.innerHTML=rows.map(({row:r,draft:d,ready,takes})=>'<button class="row '+(r.id===row?.id?'sel':'')+'" data-id="'+r.id+'"><div class="lineMeta"><span title="'+esc(r.label)+'">'+esc(d?.actor||r.wave)+'</span>'+(d?.star?'<b class="fav">★</b>':'')+(ready?'<b class="good">✓</b>':takes?'<b class="warn">●</b>':'')+'<span>'+(r.samples?sec(r.samples):'—')+'</span></div><div class="rowText">'+esc(d?.text||clean(r.ru)||clean(r.en)||r.label)+'</div></button>').join('')||'<div class="empty">Нет подходящих реплик</div>';
   rows.forEach((v,i)=>{if(v.best!=null)list.children[i].querySelector('.lineMeta').lastElementChild.insertAdjacentHTML('beforebegin','<b class="good" title="Лучшее сходство тембра">'+num(v.best)+'%</b>')});
   rows.forEach(({row:r},i)=>{
+    if(rows[i].published)list.children[i].querySelector('.lineMeta').lastElementChild.insertAdjacentHTML('beforebegin','<b class="good">В игре</b>');
     const tag=document.createElement('span');
     tag.className='storyMark'+(!r.story||r.story.inferred?' guess':'');
     tag.textContent=(offset+i+1)+' · '+storyPlace(r.story);
@@ -172,6 +173,7 @@ async function select(id){
   }while(true);
   stop();clearTrack('A');clearTrack('B');cursor=0;focus='A';row=data.row;entry=data.entry;entry.ranks=data.ranks;
   entry.trash=data.trash;
+  entry.published=data.published;
   entry.revision=data.revision;
   window.showLastChange?.(entry.history?.at(-1));
   $('reloadLine').hidden=true;
@@ -192,7 +194,7 @@ async function select(id){
   $('origDb').textContent='';$('hintA').textContent=row.status==='single'?'Извлечение WAV…':'Нет однозначной связи со звуком';
   $('sync').textContent='';$('import').disabled=row.status!=='single';
   renderList();modelStatus();paint();
-  chooseTake(entry.selected||entry.takes.at(-1)?.id);
+  chooseTake(entry.selected||entry.takes.find(t=>t.id===entry.published)?.id||entry.takes.at(-1)?.id);
   if(row.status==='single')await loadAudio('A','');
 }
 function modelStatus(){
@@ -221,7 +223,13 @@ async function refreshInfo(){
   $('panelBtn').hidden=!info.comparison;
   window.teamControls?.();
   const accepted=Object.values(info.packages).reduce((a,b)=>a+b,0);
-  $('approved').textContent='· принято '+num(accepted);$('indexInfo').textContent=num(info.unique)+' реплик со звуком   /   '+num(info.takes)+' дубл.';
+  $('approved').textContent='· в пакете '+num(accepted);$('indexInfo').textContent=num(info.unique)+' реплик со звуком   /   '+num(info.takes)+' дубл.';
+  const pub=info.published;
+  $('inGame').textContent='В игре · '+num(pub.lines);
+  $('cutscenes').textContent='Сцены · '+num(pub.scenes);
+  $('cutscenes').disabled=!pub.scenes;
+  $('libraryWarning').hidden=!pub.errors;
+  $('libraryWarning').textContent='Не удалось загрузить дублей из игры: '+num(pub.errors);
   $('space').textContent='Свободно '+(info.free/1073741824).toFixed(1)+' ГиБ';
   modelStatus();
 }
@@ -316,7 +324,7 @@ function chooseTake(id){
   window.renderDelivery?.(take);
   $('hintB').textContent=take?'Загрузка…':'Добавь запись или создай дубль';
   $('takeDb').textContent='';
-  $('number').textContent=entry.takes.length;
+  $('number').textContent=entry.takes.length+(take&&take.id===entry.published?' · В игре':'');
   $('takeActions').hidden=info.team.me.role!=='owner'||(!take&&!entry.trash?.length);
   $('deleteTake').disabled=!take||entry.selected===take.id;
   $('deleteTake').title=take&&entry.selected===take.id?'Сначала убери дубль из пакета':'Переместить выбранный дубль в корзину';

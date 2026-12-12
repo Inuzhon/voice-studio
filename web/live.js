@@ -4,7 +4,61 @@
   let latest=null, seen='', requestId=0, polling=false, changing=false;
   const visible=()=>dialog.open&&modalMode==='live';
   const markedKey=v=>v?.marked?[v.marked.seq,v.marked.at_ms,v.marked.id].join('/'):'';
-  const missingKey=v=>v?.last?[v.last.seq,v.last.at_ms,v.last.id].join('/'):'';
+  const missingKey=v=>[v?.session?.pid,v?.session?.misses,v?.session?.connected,v?.session?.connected?'':v?.last?.seq].join('/');
+  $('inGame').onclick=()=>{
+    clearTimeout(queryTimer);
+    $('storyOrder').value='story';$('chapter').value='';$('direct').checked=false;missions();
+    $('filter').value='published';$('query').value='';$('bank').value='';
+    return search(true,'first');
+  };
+  $('gaps').onclick=async()=>{
+    await button.onclick();
+    if(visible())$('liveMissing').open=true;
+  };
+  const scenes={intro:'Угон и знакомство',cafe:'Кафе',interview:'Первая беседа',fail:'Неудачное ограбление',back:'Продолжение беседы',ext:'Задержание и опека'};
+  let clipUrl='',clipRequest=0;
+  function releaseClip(){
+    ++clipRequest;
+    $('clipPlayer')?.pause();
+    if(clipUrl)URL.revokeObjectURL(clipUrl);
+    clipUrl='';
+  }
+  dialog.addEventListener('close',releaseClip);
+  $('cutscenes').onclick=async()=>{
+    stop();
+    const clips=await api('sceneList');
+    modal('scenes','Дубли в кат-сценах','<div id="sceneLibrary"><select id="sceneName" aria-label="Сцена"></select><input id="sceneQuery" type="search" placeholder="Текст, голос или подача"><audio controls id="clipPlayer"></audio><div id="sceneRows"></div></div>');
+    for(const [bank,title] of Object.entries(scenes)){
+      const count=clips.filter(c=>c.bank===bank).length;
+      if(count)$('sceneName').add(new Option(title+' · '+count,bank));
+    }
+    const render=()=>{
+      releaseClip();
+      $('clipPlayer').removeAttribute('src');
+      const query=$('sceneQuery').value.toLowerCase().trim();
+      const items=clips.filter(c=>c.bank===$('sceneName').value).sort((a,b)=>a.start-b.start);
+      $('sceneRows').innerHTML=items.map(c=>{
+        const role=({lucia:'Люсия',jason:'Джейсон'})[c.role]||c.role;
+        const style=c.tag==='whispers'?'шёпот':c.tag;
+        if(![c.text,role,style,c.role].join(' ').toLowerCase().includes(query))return '';
+        return '<button class="liveMiss" data-clip="'+esc(c.id)+'"><small>'+clock(c.start/1000)+' · '+esc(role)+(style?' · '+esc(style):'')+'</small><span>'+esc(c.text)+'</span></button>';
+      }).join('')||'<p class="note">Нет совпадений</p>';
+    };
+    $('sceneName').onchange=render;
+    $('sceneQuery').oninput=render;
+    $('sceneRows').onclick=async e=>{
+      const b=e.target.closest('[data-clip]');
+      if(!b)return;
+      releaseClip();
+      const key=clipRequest,blob=await api('sceneAudio',{id:b.dataset.clip});
+      if(key!==clipRequest||!b.isConnected)return;
+      $('sceneRows').querySelector('.playing')?.classList.remove('playing');
+      b.classList.add('playing');
+      $('clipPlayer').src=clipUrl=URL.createObjectURL(blob);
+      await $('clipPlayer').play();
+    };
+    render();
+  };
   const missingOpen=()=>visible()&&$('liveMissing')?.open;
   let historyKey='', loadingHistory=false;
   function showHistory(log){
@@ -61,8 +115,16 @@
   }
   function events(v){
     latest=v;
+    const s=v.session;
+    $('gaps').classList.toggle('connected',s.connected);
+    $('gaps').textContent=s.connected?'Пропуски · '+num(s.misses):'Пропуски';
     const key=markedKey(v);
     if(visible()){
+      $('liveConnection').textContent=s.connected?'Игра подключена · PID '+s.pid:s.pid?'Сеанс завершён · PID '+s.pid:'Прямой связи нет · доступен журнал';
+      $('liveStats').textContent=s.pid?'Пропуски за сеанс · '+num(s.misses)+'   /   Пакеты моно · '+num(s.mono)+'   /   В два канала · '+num(s.dual)+'   /   Стерео · '+num(s.stereo)+'   /   Подмена · '+(s.dub_frames/48000).toFixed(1)+' с   /   Позиций · '+num(s.anchors):'Для прямой связи открой студию до запуска игры.';
+      $('liveMissNow').hidden=!s.last_miss;
+      $('liveMissNow').dataset.line=s.label?s.last_miss:'';
+      $('liveMissNow').textContent=s.last_miss?'Последний пропуск · '+(s.text||s.label||s.last_miss):'';
       seen=key;
       displayEvent('liveMarked',v.marked);
       displayEvent('liveLast',v.last);
@@ -117,6 +179,7 @@
     if(!row||!info)return;
     modal('live','Реплики в игре',
       '<div id="livePanel"><div class="liveRow"><span id="liveTotals">Проверяю таблицу…</span><button id="liveRefresh">Обновить</button></div>'+
+      '<b id="liveConnection" class="good"></b><div class="note" id="liveStats"></div><button hidden id="liveMissNow" class="wide"></button>'+
       '<p class="note">Отслеживание показывает, какая реплика прозвучала. Подмена воспроизводит утверждённый русский дубль вместо оригинала.</p>'+
       '<div class="liveEvents"><button id="liveMarked" disabled><span>Отметка · Ctrl + Alt + V</span><b>—</b><small></small></button>'+
       '<button id="liveLast" disabled><span>Последняя реплика</span><b>—</b><small></small></button></div>'+
@@ -153,6 +216,7 @@
       target.textContent=action==='collect'?'Собираю индексы…':'Обновляю подмену…';
       try{
         const state=await api('live',{action,id,revision,take:chosen});
+        historyKey='';
         changing=false;
         if(visible()&&row.id===id){controls(state,id);events(state)}
         notice(({watch:'Реплика отслеживается',collect:'Готовые индексы добавлены',publish:'Дубль опубликован для игры',remove:'Оригинал восстановлен'})[action]);
