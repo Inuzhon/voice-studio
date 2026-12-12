@@ -64,7 +64,7 @@ impl Format {
         fs::write(
             stage.join("README.txt"),
             format!(
-                "{instructions}\n\n{root}/{archive}\nBLAKE3 EXE = {digest}\nНужен только с той же версией игры. Не объединяй две замены одного RPF.\n"
+                "{instructions}\n\n{root}/{archive}\nBLAKE3 EXE = {digest}\nИспользуй только с той же версией игры. Не объединяй две замены одного RPF.\n"
             ),
         )?;
         Ok(())

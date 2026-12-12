@@ -33,7 +33,7 @@ export function VoicesDialog({ close }: { close: () => void }) {
     >
       <div className="gen gen-stack">
         <small>
-          Выбери чистый образец длительностью 1–30 секунд. Нужен записи, на которые у тебя есть
+          Выбери чистый образец длительностью 1–30 секунд. Используй записи, на которые у тебя есть
           разрешение.
         </small>
         <div className="gen-list">

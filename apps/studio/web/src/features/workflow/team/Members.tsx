@@ -38,7 +38,7 @@ export function Members({ port }: { port: number }) {
     <section className="wf-list">
       <p>
         Открой на другом устройстве <b>http://&lt;IP компьютера&gt;:{port}/</b> и введи личный код.
-        Нужен защищённую сеть. HTTP передаёт данные без шифрования.
+        Используй защищённую сеть. HTTP передаёт данные без шифрования.
       </p>
       <form
         className="wf-card"

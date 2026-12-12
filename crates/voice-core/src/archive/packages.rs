@@ -48,7 +48,7 @@ pub(super) fn publish(
             fs::write(
                 stage.join("README.txt"),
                 format!(
-                    "Переносной пакет VIctory Voice Studio\n{archive}\nBLAKE3 EXE = {digest}\n\nЗапусти voice-pack.exe и укажи исходную папку игры, формат и путь к НОВОЙ папке. Оригиналы не заменяются. Нужен свободный объём под один RPF.\n\nКоманда из каталога пакета\n.\\voice-pack.exe \"<папка игры>\" overlay \"<новая папка>\"\n\nvictory — помести полученную папку Voice Studio … в mods/models активного профиля VIctory и включи в F1 → Mods.\noverlay — Mandy и Kuma через --overlay.\nvise — VISE VFS, экспериментальный вариант mods/g/.\ngame — архив с относительным путём для отдельной полной копии игры.\n\nНужен утилиту из доверенной сборки. Контрольные суммы проверяют совместимость, а не авторство.\n"
+                    "Переносной пакет VIctory Voice Studio\n{archive}\nBLAKE3 EXE = {digest}\n\nЗапусти voice-pack.exe и укажи исходную папку игры, формат и путь к НОВОЙ папке. Оригиналы не заменяются. Нужен свободный объём под один RPF.\n\nКоманда из каталога пакета\n.\\voice-pack.exe \"<папка игры>\" overlay \"<новая папка>\"\n\nvictory — помести полученную папку Voice Studio … в mods/models активного профиля VIctory и включи в F1 → Mods.\noverlay — Mandy и Kuma через --overlay.\nvise — VISE VFS, экспериментальный вариант mods/g/.\ngame — архив с относительным путём для отдельной полной копии игры.\n\nИспользуй утилиту из доверенной сборки. Контрольные суммы проверяют совместимость, а не авторство.\n"
                 ),
             )?;
         }

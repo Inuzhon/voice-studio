@@ -88,4 +88,3 @@ npm test --prefix apps/studio/web
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
-

@@ -12,7 +12,10 @@
 
 | Пакет | Назначение |
 | --- | --- |
-| [voice-core](../crates/voice-core/src) | Пути, извлечение и проверка AWC и RPF, обмен пакетами VVP |
+| [voice-core](../crates/voice-core/src) | Пути, чтение и выравнивание WAV, извлечение и проверка AWC и RPF, обмен пакетами VVP |
+| [voice-analysis](../crates/voice-analysis/src) | Слепки WeSpeaker, эмоции, ритм, интонация, сравнение слов и монтаж звука |
+| [voice-project](../crates/voice-project/src) | Каталог реплик, главы, версии профилей персонажей, дубли, рецепты монтажа, история и рейтинг |
+| [voice-providers](../crates/voice-providers/src) | ElevenLabs, OpenRouter, Fish Audio и Yandex SpeechKit, хранение ключей и учёт расходов |
 | [voice-speech](../crates/voice-speech/src) | Общий клиент GigaAM, нормализация слов, запуск ZONOS3 |
 | [voice-mods](../mods/README.md) | Форматы установки для форков и исходники интеграции VIctory |
 | [voice-pack](../crates/voice-pack/src/main.rs) | Распаковка VVP на компьютере игрока |
@@ -23,11 +26,20 @@
 | [qwen-batch](../crates/qwen-batch/src/main.rs) | Одна реплика или серия Qwen3-TTS |
 | [vox-batch](../crates/vox-batch/src/main.rs) | Сравнение образцов VoxCPM2 |
 
+## Работа без веб-сервера
+
+Чтобы прочитать проект, корневую папку данных передают в [catalog::load_project](../crates/voice-project/src/catalog.rs). [ranking::rank](../crates/voice-project/src/ranking.rs) рассчитывает балл по уже сохранённым признакам дубля. Эти операции обходятся без моделей и платных запросов.
+
+Для нового анализа [voice-analysis](../crates/voice-analysis/src/lib.rs) принимает пути к WAV и локальным обработчикам. Библиотека не запрашивает внешние сервисы. Вызовы провайдеров собраны в [voice-providers](../crates/voice-providers/src/lib.rs). Студия отвечает за проверку роли пользователя, подтверждение платного запроса и добавление результата в проект. При создании отдельного клиента эти проверки нужно выполнить до отправки.
+
+## Сборка и тесты
+
 Обычный запуск и тесты не требуют сборки трёх программ на PyO3. Например, для работы с архивом можно собрать только распаковщик, без Node.js, Python и веб-интерфейса.
 
 ```sh
 cargo build --locked --release -p voice-pack
 cargo test --locked -p voice-core
+cargo test --locked -p voice-project -p voice-analysis -p voice-providers
 cargo test --locked -p voice-mods
 sh start.sh --local
 ```
