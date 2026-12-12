@@ -29,6 +29,8 @@ struct Packet {
 
 #[derive(Serialize, Deserialize)]
 struct Route {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scene: bool,
     id: String,
     samples: u32,
     skip: u32,

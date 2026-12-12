@@ -26,10 +26,11 @@ fn parse(s: &str) -> Result<Vec<Cue>> {
         let p: Vec<_> = line.splitn(6, ' ').collect();
         ensure!(
             p.len() == 6
-                && matches!(
-                    p[0],
-                    "intro" | "cafe" | "interview" | "fail" | "back" | "ext"
-                )
+                && (hex(p[0], 24)
+                    || matches!(
+                        p[0],
+                        "intro" | "cafe" | "interview" | "fail" | "back" | "ext"
+                    ))
                 && !p[5].trim().is_empty(),
             "Неверная строка {line}"
         );
@@ -69,6 +70,16 @@ pub(crate) fn run(st: &Studio) -> Result<()> {
         .context("Уже выполняется сборка вступления")?;
     let cues = parse(&fs::read_to_string(root.join("lines.txt"))?)?;
     let arg = std::env::args().nth(3).unwrap_or_default();
+    if arg == "playback" {
+        return tracks::playback(&root);
+    }
+    for c in cues.iter().filter(|c| hex(&c.bank, 24)) {
+        let line = index(st, &c.bank)?;
+        ensure!(
+            c.start == 0 && c.end == line.samples as usize / 48,
+            "Неверная длина отдельной реплики"
+        );
+    }
     if matches!(
         arg.as_str(),
         "mix" | "publish" | "verify" | "restore" | "audit"

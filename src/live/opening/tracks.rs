@@ -1,6 +1,65 @@
 use super::*;
 use crate::{asr, audio};
 
+pub(super) fn playback(root: &Path) -> Result<()> {
+    let active: Vec<Value> =
+        serde_json::from_slice(&bounded(&root.join("active.json"), 16 << 20)?)?;
+    let dir = root.parent().context("Нет рабочего каталога")?.join("live");
+    let mut pid = None;
+    let mut totals = BTreeMap::<String, u64>::new();
+    let mut packets = [0u64; 3];
+    for name in ["playback.1.jsonl", "playback.jsonl"] {
+        let path = dir.join(name);
+        if !path.try_exists()? {
+            continue;
+        }
+        let bytes = bounded(&path, 2 << 20)?;
+        for line in bytes
+            .split_inclusive(|&b| b == b'\n')
+            .filter(|l| l.ends_with(b"\n"))
+        {
+            let Ok(row) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            let Some(process) = row["pid"].as_u64() else {
+                continue;
+            };
+            if pid != Some(process) {
+                pid = Some(process);
+                totals.clear();
+                packets.fill(0);
+            }
+            for (p, key) in packets.iter_mut().zip(["mono", "dual", "stereo"]) {
+                *p = p.saturating_add(row[key].as_u64().unwrap_or_default());
+            }
+            for item in row["routes"].as_array().into_iter().flatten() {
+                let Some(id) = item["id"].as_str().filter(|s| hex(s, 24)) else {
+                    continue;
+                };
+                let total = totals.entry(id.to_owned()).or_default();
+                *total = total.saturating_add(item["dub_frames"].as_u64().unwrap_or_default());
+            }
+        }
+    }
+    let Some(pid) = pid else {
+        println!("Пока нет данных декодера");
+        return Ok(());
+    };
+    println!(
+        "Процесс {pid}. Пакеты моно {}, моно в стерео {}, стерео {}. Время подмены до микшера, включая повторы.",
+        packets[0], packets[1], packets[2]
+    );
+    for (id, frames) in totals {
+        let label = active
+            .iter()
+            .find(|r| r["id"] == id)
+            .and_then(|r| r["label"].as_str())
+            .unwrap_or(&id);
+        println!("{label}  {} мс", frames / 48);
+    }
+    Ok(())
+}
+
 fn stretch(root: &Path, c: &Cue, original: &[i16]) -> Result<(Vec<i16>, f64)> {
     let key = c.key();
     let input = audio::read(&root.join(format!("raw/{key}.wav")))?;
@@ -33,6 +92,30 @@ fn stretch(root: &Path, c: &Cue, original: &[i16]) -> Result<(Vec<i16>, f64)> {
         *s = (f64::from(*s) * gain * fade).round() as i16;
     }
     Ok((pcm, ratio))
+}
+
+// Silent Opus frames can be identical across hundreds of unrelated streams.
+// An identifiable packet is awaited before starting the dub, while the
+// cue's end and the key of the original recording are preserved.
+fn onset(index: &Route, c: &Cue, repeats: &HashSet<&str>) -> Result<usize> {
+    let start = c.start * 48;
+    let skip = index.skip as usize;
+    let first = (start + skip) / 960;
+    let packet = index
+        .packets
+        .iter()
+        .enumerate()
+        .skip(first)
+        .find(|(_, p)| !repeats.contains(p.hash.as_str()))
+        .context("Нет различимого пакета в конце канала")?
+        .0;
+    let delay = (packet * 960).saturating_sub(start + skip);
+    ensure!(
+        delay + 4800 < (c.end - c.start) * 48,
+        "Нет места для начала {}",
+        c.start
+    );
+    Ok(delay)
 }
 
 fn record(root: &Path, channel: &str) -> Result<Route> {
@@ -121,6 +204,7 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
     let original = bounded(&path, TABLE_BYTES)?;
     let before = root.join("before.json");
     let after = root.join("published.json");
+    let updating = after.is_file() && original == bounded(&after, TABLE_BYTES)?;
     if mode == "restore" {
         ensure!(
             original == bounded(&after, TABLE_BYTES)?,
@@ -185,26 +269,56 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
             let mut pcm = audio::read(&base.join(format!("{channel}.wav")))?;
             ensure!(pcm.len() == index.samples as usize);
             if ch == 0 {
+                let mut unique = HashSet::new();
+                let repeats = index
+                    .packets
+                    .iter()
+                    .filter_map(|p| {
+                        let hash = p.hash.as_str();
+                        (!unique.insert(hash)).then_some(hash)
+                    })
+                    .collect();
                 for c in &group {
                     let dst = pcm
                         .get_mut(c.start * 48..c.end * 48)
                         .context("Реплика за пределами сцены")?;
-                    let (take, ratio) = stretch(root, c, dst)?;
+                    let delay = onset(&index, c, &repeats)?;
+                    let (take, ratio) = stretch(root, c, &dst[delay..])?;
+                    dst[..delay].fill(0);
+                    dst[delay..].copy_from_slice(&take);
+                    // A reset inside repeated silence cannot reconstruct dither
+                    // from the take. Remove only entire near-silent windows.
+                    let start = c.start * 48 + index.skip as usize;
+                    let mut pos = 0;
+                    while pos < dst.len() {
+                        let packet = (start + pos) / 960;
+                        let end = ((packet + 1) * 960 - start).min(dst.len());
+                        let window = &mut dst[pos..end];
+                        if repeats.contains(index.packets[packet].hash.as_str())
+                            && window.iter().all(|s| s.unsigned_abs() <= 3)
+                        {
+                            window.fill(0);
+                        }
+                        pos = end;
+                    }
                     let mut item = json!(c);
+                    item["delay_samples"] = json!(delay);
                     item["ratio"] = json!(ratio);
                     item["id"] = json!(c.key());
                     report.push(item);
                     let dest = root.join(format!("clips/{}.wav", c.key()));
-                    if !dest.exists() {
-                        audio::write(&dest, &take)?;
+                    if !dest.exists() || audio::read(&dest)? != dst {
+                        audio::write(&dest, dst)?;
                     }
-                    dst.copy_from_slice(&take);
                 }
             } else {
                 // Reflections of the English dialogue also reach the two ambience stems.
                 let mut mask = vec![0f32; pcm.len()];
+                let mut speech = vec![0i16; pcm.len()];
                 for c in &group {
                     let a = c.start * 48;
+                    let clip = audio::read(&root.join(format!("clips/{}.wav", c.key())))?;
+                    speech[a..c.end * 48].copy_from_slice(&clip);
                     let b = (c.end + 100) * 48;
                     let lo = a.saturating_sub(2400);
                     let hi = (b + 7200).min(pcm.len());
@@ -220,8 +334,47 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                         *v = v.max(f)
                     }
                 }
-                for (s, m) in pcm.iter_mut().zip(mask) {
-                    *s = (f32::from(*s) * (1. - 0.91 * m)).round() as i16;
+                // A quiet centre feed stays in a stereo fold-down. The old
+                // reflections are replaced with a short, low-passed copy of the take.
+                // Speech is not written into unidentifiable silent pages.
+                let delay = if ch == 1 { 17 * 48 } else { 23 * 48 };
+                let mut reflected = 0f32;
+                let mut seen = HashSet::new();
+                let repeated: HashSet<_> = index
+                    .packets
+                    .iter()
+                    .filter_map(|p| {
+                        let hash = p.hash.as_str();
+                        (!seen.insert(hash)).then_some(hash)
+                    })
+                    .collect();
+                let keyed: Vec<_> = index
+                    .packets
+                    .iter()
+                    .map(|p| !repeated.contains(p.hash.as_str()))
+                    .collect();
+                for (i, (s, m)) in pcm.iter_mut().zip(mask).enumerate() {
+                    let time = i + index.skip as usize;
+                    let block = time / 960;
+                    let j = time % 960;
+                    let old = speech
+                        .get(i.wrapping_sub(delay))
+                        .copied()
+                        .unwrap_or_default();
+                    reflected += 0.34 * (f32::from(old) - reflected);
+                    if m == 0. || !keyed[block] {
+                        continue;
+                    }
+                    let mut edge = 240;
+                    if block == 0 || !keyed[block - 1] {
+                        edge = edge.min(j);
+                    }
+                    if !keyed.get(block + 1).copied().unwrap_or_default() {
+                        edge = edge.min(959 - j);
+                    }
+                    let ru =
+                        (0.25 * f32::from(speech[i]) + 0.065 * reflected) * (edge as f32 / 240.);
+                    *s = (f32::from(*s) * (1. - m) + m * ru).round() as i16;
                 }
             }
             let demo = prepared.join(format!("{channel}.wav"));
@@ -255,6 +408,7 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                 let label = format!("{scene}/{channel}/{}", fields[2]);
                 let id = blake3::hash(label.as_bytes()).to_string()[..24].to_owned();
                 let mut r = Route {
+                    scene: true,
                     id: id.clone(),
                     samples: (b - a) as u32,
                     skip: if first == 0 { index.skip } else { 0 },
@@ -281,12 +435,50 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                     ensure!(target.is_file() && bounded(&target, bytes.len() as u64)? == bytes);
                 }
                 if let Some(old) = routes.get(&id) {
-                    ensure!(old.take == r.take, "Есть другая версия {id}");
+                    ensure!(updating || old.take == r.take, "Есть другая версия {id}");
                 }
                 meta.push(json!({"id":id,"label":label,"text":lines.join(" "),"hash":hash,"first":first,"last":last}));
                 routes.insert(id, r);
             }
         }
+    }
+    // A cutscene can hand off to a standalone dialogue immediately.
+    // The studio's checked index is reused, never a path from the cue sheet.
+    for c in cues.iter().filter(|c| hex(&c.bank, 24)) {
+        let mut r = index(st, &c.bank)?;
+        let original = audio::read(
+            &st.config
+                .root
+                .join("clips")
+                .join(&c.bank)
+                .join("original.wav"),
+        )?;
+        ensure!(original.len() == r.samples as usize);
+        let (take, ratio) = stretch(root, c, &original)?;
+        let path = root.join(format!("clips/{}.wav", c.key()));
+        audio::write(&path, &take)?;
+        let bytes = wav(&path, r.samples)?;
+        let hash = blake3::hash(&bytes).to_string();
+        let target = dir.join("takes").join(format!("{hash}.wav"));
+        ensure!(
+            routes
+                .get(&r.id)
+                .is_none_or(|old| old.take.is_none() || old.take.as_ref() == Some(&hash)),
+            "Есть другой дубль {}",
+            r.id
+        );
+        if mode == "publish" {
+            generation(&target, &bytes)?;
+        }
+        if mode == "verify" {
+            ensure!(bounded(&target, bytes.len() as u64)? == bytes);
+        }
+        r.take = Some(hash);
+        routes.insert(r.id.clone(), r);
+        let mut item = json!(c);
+        item["ratio"] = json!(ratio);
+        item["id"] = json!(c.key());
+        report.push(item);
     }
     let next = Table {
         version: 1,
@@ -320,7 +512,12 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
         ensure!(original == bytes, "Другая таблица");
     }
     if mode == "publish" {
-        if original != bytes {
+        if updating && original != bytes {
+            let saved = root.join(format!("published-{}.json", blake3::hash(&original)));
+            generation(&saved, &original)?;
+            ensure!(Table::load(&dir)?.1 == rev);
+            atomic(&after, &bytes, true)?;
+        } else if original != bytes {
             generation(&before, &original)?;
         }
         generation(&after, &bytes)?;
