@@ -14,6 +14,7 @@ use std::{
 };
 use voice_core::archive;
 mod chapter;
+mod speakers;
 #[cfg(test)]
 pub use voice_jobs::Job;
 use voice_jobs::{History, Policy, Queue};
@@ -27,6 +28,7 @@ enum Action {
     Cast(Box<Cast>),
     Chapter(Box<voice_pipeline::ChapterPlan>),
     Score,
+    Identify(Vec<String>),
     Build {
         format: Option<archive::Format>,
         previous: Option<String>,
@@ -46,6 +48,7 @@ enum Action {
 }
 type Task = voice_jobs::Task<Action>;
 pub struct Studio {
+    pub speakers: Mutex<voice_project::profiles::gallery::Gallery>,
     pub session: Mutex<crate::live::relay::Session>,
     pub library: Mutex<crate::live::library::Library>,
     pub heard: Mutex<crate::live::Heard>,
@@ -76,6 +79,9 @@ impl Studio {
         // the same operation again through the missing-metrics check below.
         let restored = !queue.history().lock().unwrap().is_empty();
         let studio = Arc::new(Self {
+            speakers: Mutex::new(voice_project::profiles::gallery::Gallery::open(
+                &config.root,
+            )),
             session: Mutex::default(),
             library: Mutex::default(),
             heard: Mutex::default(),
@@ -156,6 +162,12 @@ impl Studio {
             ..Default::default()
         });
         change(&mut e)?;
+        let old = p.get(line);
+        let changed = old.map_or("", |x| x.draft.actor.as_str()) != e.draft.actor;
+        if changed {
+            e.voice_reference = false;
+        }
+        let refresh = changed || old.is_some_and(|x| x.voice_reference) != e.voice_reference;
         let prev = p.insert(line.into(), e);
         if let Err(err) = catalog::save(&self.config.root, &p, line) {
             if let Some(old) = prev {
@@ -164,6 +176,9 @@ impl Studio {
                 p.remove(line);
             }
             return Err(err);
+        }
+        if refresh {
+            self.speakers.lock().unwrap().invalidate();
         }
         Ok(())
     }
@@ -188,11 +203,14 @@ impl Studio {
     fn enqueue(&self, line: &str, title: String, action: Action) -> Result<String> {
         let policy = Policy {
             priority: match &action {
-                Action::Chapter(_) | Action::Score => -1,
+                Action::Chapter(_) | Action::Score | Action::Identify(_) => -1,
                 Action::ImportPart(..) | Action::Fragment(_) | Action::Montage(_) => 1,
                 _ => 0,
             },
-            stoppable: matches!(action, Action::Cast(_) | Action::Chapter(_) | Action::Score),
+            stoppable: matches!(
+                action,
+                Action::Cast(_) | Action::Chapter(_) | Action::Score | Action::Identify(_)
+            ),
             recover_waiting: matches!(action, Action::Score),
         };
         self.queue.enqueue(
@@ -376,6 +394,7 @@ impl Studio {
                 Ok((outcome.summary, self.folder(&t.line)?.join(outcome.winner)))
             }
             Action::Chapter(plan) => self.run_chapter(&t.key, *plan, &progress),
+            Action::Identify(lines) => self.identify(&t.key, lines, &progress),
             Action::Montage(p) => {
                 progress("Собираю фрагменты");
                 let (draft, reference) = p.draft(self, &t.line)?;

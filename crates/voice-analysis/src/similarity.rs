@@ -142,6 +142,15 @@ impl<'a> Sample<'a> {
             hash: blake3::hash(&fs::read(file)?).to_hex().to_string(),
         })
     }
+    fn cached(&self, root: &Path, model: &str, dim: usize) -> Option<Vec<f32>> {
+        let path = root
+            .join("fingerprints")
+            .join(model)
+            .join(&self.hash[..2])
+            .join(format!("{}.json", self.hash));
+        let v = serde_json::from_slice::<Vec<f32>>(&fs::read(path).ok()?).ok()?;
+        (v.len() == dim && cosine(&v, &v).is_ok()).then_some(v)
+    }
     fn vector(&self, root: &Path, second: bool) -> Result<Vec<f32>> {
         let (model, dim) = if second {
             (SECONDARY_ENCODER, SECONDARY_DIMENSIONS)
@@ -150,11 +159,7 @@ impl<'a> Sample<'a> {
         };
         let dir = root.join("fingerprints").join(model).join(&self.hash[..2]);
         let dest = dir.join(format!("{}.json", self.hash));
-        if let Ok(bytes) = fs::read(&dest)
-            && let Ok(v) = serde_json::from_slice::<Vec<f32>>(&bytes)
-            && v.len() == dim
-            && cosine(&v, &v).is_ok()
-        {
+        if let Some(v) = self.cached(root, model, dim) {
             return Ok(v);
         }
         let v = if second {
@@ -176,6 +181,14 @@ impl<'a> Sample<'a> {
 pub fn embedding(root: &Path, file: &Path) -> Result<(Vec<f32>, usize, String)> {
     let sample = Sample::new(file)?;
     Ok((sample.vector(root, false)?, sample.ms, sample.hash))
+}
+/// Import existing scores without starting a model or extracting another clip.
+pub fn cached_embedding(root: &Path, file: &Path) -> Result<(Vec<f32>, usize, String)> {
+    let sample = Sample::new(file)?;
+    let vector = sample
+        .cached(root, ENCODER, DIMENSIONS)
+        .context("Нет готового слепка")?;
+    Ok((vector, sample.ms, sample.hash))
 }
 pub fn compare(root: &Path, original: &Path, ready: &Path) -> Result<Score> {
     let a = Sample::new(original).context("Оригинал")?;

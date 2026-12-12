@@ -105,6 +105,55 @@ mod tests {
     }
 
     #[test]
+    fn voice_filters_follow_assignments_and_live_replacements() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let st = test_studio(temp.path())?;
+        let access = crate::team::Access::new(temp.path(), false, 0)?;
+        let author = crate::team::Author {
+            id: "owner".into(),
+            name: "Тест".into(),
+            role: "owner".into(),
+        };
+        let list = |v: Value| crate::api(&st, &v, None, &access, &author);
+        let id = &st.catalog.rows[0].id;
+        st.update(id, |e| {
+            e.draft.actor = "Пассажир".into();
+            Ok(())
+        })?;
+        let query = json!({"op":"list","voice":"Пассажир","voiceKind":"assigned","undubbed":true});
+        assert_eq!(list(query.clone())?["count"], 1);
+        st.library
+            .lock()
+            .unwrap()
+            .lines
+            .insert(id.clone(), "take".into());
+        assert_eq!(list(query.clone())?["count"], 0);
+        assert_eq!(
+            list(json!({"op":"list","voiceKind":"unknown","filter":"unpublished"}))?["count"],
+            1
+        );
+        st.library.lock().unwrap().lines.clear();
+        st.update(id, |e| {
+            e.draft.actor = "Гид".into();
+            Ok(())
+        })?;
+        assert_eq!(list(query)?["count"], 0);
+        assert_eq!(
+            list(json!({"op":"gallery","id":id}))?["speaker"]["name"],
+            "Гид"
+        );
+        let reviewer = crate::team::Author {
+            id: "other".into(),
+            name: "Тест".into(),
+            role: "reviewer".into(),
+        };
+        for action in ["voiceReference", "identify"] {
+            assert!(crate::team::allow(&reviewer, &json!({"op":action})).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn published_take_is_editable_without_overwriting_draft_approval_or_trash() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();

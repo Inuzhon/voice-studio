@@ -301,7 +301,7 @@ pub fn allow(author: &Author, v: &Value) -> Result<()> {
     match arg(v, "op")? {
         "info" | "jobs" | "line" | "list" | "audio" | "parts" | "matches" | "voices" | "review"
         | "feed" | "changes" | "compareList" | "compareAudio" | "liveStatus" | "sceneList"
-        | "sceneAudio" => Ok(()),
+        | "sceneAudio" | "gallery" => Ok(()),
         "profiles"
             if matches!(
                 v["action"].as_str().unwrap_or("list"),
@@ -311,7 +311,7 @@ pub fn allow(author: &Author, v: &Value) -> Result<()> {
             Ok(())
         }
         "save" | "montageDraft" | "preview" | "fragment" | "importPart" | "montage" | "record"
-        | "recognize" | "compareImport" | "hide"
+        | "recognize" | "compareImport" | "hide" | "identify" | "voiceReference"
             if author.editor() =>
         {
             Ok(())

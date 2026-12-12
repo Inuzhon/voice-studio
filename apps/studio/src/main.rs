@@ -80,7 +80,16 @@ fn api(
             let p = st.project.lock().unwrap();
             Ok(json!(p.get(id).and_then(|e| e.history.last())))
         }
-        "profiles" => profiles::api(st, v),
+        "profiles" => {
+            let result = profiles::api(st, v)?;
+            if v["action"] == "save" {
+                st.speakers.lock().unwrap().reload_profiles(&st.config.root);
+            }
+            Ok(result)
+        }
+        "identify" if author.editor() => st.scan_voices(v),
+        "voiceReference" if author.editor() => st.set_voice_reference(id, v, author),
+        "gallery" => st.gallery(v),
         "parts" => editor::parts(st, id),
         "montageDraft" if author.owner() => editor::draft(st, id, v),
         "montageDraft" => editor::draft_for(st, id, v, &author.id),
@@ -137,6 +146,9 @@ fn api(
             let chapter = v["chapter"].as_str().unwrap_or("");
             let group = v["group"].as_str().unwrap_or("");
             let order = v["order"].as_str().unwrap_or("catalog");
+            let voice = v["voice"].as_str().unwrap_or("");
+            let kind = v["voiceKind"].as_str().unwrap_or("");
+            let undubbed = v["undubbed"] == true;
             let chapter_number = match chapter {
                 "" | "unknown" | "mapped" => 0,
                 "1" | "2" | "3" | "4" | "5" => chapter.parse::<u8>()?,
@@ -151,6 +163,7 @@ fn api(
             let library = st.library.lock().unwrap();
             let p = st.project.lock().unwrap();
             let anchor = v["anchor"].as_str().unwrap_or("");
+            let voices = st.speakers.lock().unwrap().view(&p);
             let mut matches = Vec::new();
             for index in indices {
                 let r = &st.catalog.rows[index];
@@ -176,6 +189,7 @@ fn api(
                     "star" => e.is_some_and(|x| x.draft.star),
                     "takes" => e.is_some_and(|x| !x.takes.is_empty()),
                     "published" => library.lines.contains_key(&r.id),
+                    "unpublished" => r.status == "single" && !library.lines.contains_key(&r.id),
                     "trash" => author.owner() && e.is_some_and(|x| !x.trash.is_empty()),
                     "hidden" => hidden,
                     "ready" => e.is_some_and(|x| x.selected.is_some()),
@@ -183,6 +197,16 @@ fn api(
                     _ => r.status == filter,
                 };
                 if !ok {
+                    continue;
+                }
+                if undubbed
+                    && (r.status != "single"
+                        || e.is_some_and(|x| !x.takes.is_empty())
+                        || library.lines.contains_key(&r.id))
+                {
+                    continue;
+                }
+                if (!voice.is_empty() || !kind.is_empty()) && !voices.matches(&r.id, voice, kind) {
                     continue;
                 }
                 if !words.is_empty() {
@@ -219,9 +243,11 @@ fn api(
                             .map(|s| s.percent())
                             .max_by(f64::total_cmp)
                     });
-                    json!({"row":r,"draft":e.map(|x|&x.draft),"published":library.lines.contains_key(&r.id),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best,"hidden":e.is_some_and(|x|x.hidden)})
+                    json!({"row":r,"draft":e.map(|x|&x.draft),"published":library.lines.contains_key(&r.id),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best,"hidden":e.is_some_and(|x|x.hidden),"speaker":voices.labels.get(&r.id)})
             }).collect::<Vec<_>>();
-            Ok(json!({"count":count,"rows":results,"offset":page_offset,"position":position}))
+            Ok(
+                json!({"count":count,"rows":results,"offset":page_offset,"position":position,"voices":voices.names}),
+            )
         }
         "line" => {
             let r = st.catalog.get(id)?;
@@ -578,6 +604,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let config = Config::load()?;
+    if std::env::args().nth(1).as_deref() == Some("--index-voices") {
+        return Studio::for_cli(config)?.index_cached();
+    }
     if std::env::args().nth(1).as_deref() == Some("--models") {
         return models::cli(&config.root);
     }

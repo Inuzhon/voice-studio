@@ -245,6 +245,9 @@ pub struct Entry {
     /// Kept out of the catalog until it is shown again; takes, scores and the package stay untouched.
     #[serde(default)]
     pub hidden: bool,
+    /// Only explicitly chosen originals may augment a character's voice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_reference: bool,
 }
 pub type Project = std::collections::BTreeMap<String, Entry>;
 pub fn load_project(root: &Path) -> Result<Project> {

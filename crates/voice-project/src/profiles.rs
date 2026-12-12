@@ -10,6 +10,7 @@ use std::{
     sync::Mutex,
 };
 use voice_analysis::similarity::{self, DIMENSIONS, ENCODER};
+pub mod gallery;
 
 const MAX: usize = 24;
 static SAVE: Mutex<()> = Mutex::new(());
