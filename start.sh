@@ -13,6 +13,11 @@ VIctory · Студия озвучки
   --index-voices  Импорт готовых слепков оригиналов в галерею без запуска модели
   --story-cast    Подбор эталонов по миссиям и голосам
   --acting        Сравнение подач и настроек на отдельных русских пробах
+  --chase         Поиск и расшифровка реплик свободного режима
+  --ambient       Карта фоновых реплик audio.rpf
+  --ambient-trace Проверка пакетов Opus для выбранных реплик
+  --chase-index   Расширенный индекс журнала пропусков
+  --install-chase-index   Подключение индекса с резервной копией
   --no-open   Браузер не открывается
   --ensure-global   Проверка индекса реплик и сборка при изменениях
   --global          Повторная сборка индекса реплик
@@ -44,7 +49,7 @@ done
 
 CDPATH='' cd -P -- "$(dirname -- "$0")"
 case "${1-}" in
-    --global|--ensure-global)
+    --global|--ensure-global|--ambient|--ambient-trace|--chase-index|--install-chase-index)
         cargo.exe build --release --locked --bin opus-index --target-dir target
         exec ./target/release/opus-index.exe "$@" ;;
 esac
@@ -74,7 +79,7 @@ if [ "$build" = yes ]; then
 fi
 
 case "${1-}" in
-    --version|--models|--index-voices|--story-cast|--acting|--prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
+    --version|--models|--index-voices|--story-cast|--acting|--chase|--prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
         exec "$exe" "$@" ;;
 esac
 if [ "$open" = no ]; then

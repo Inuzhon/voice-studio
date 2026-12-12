@@ -1,4 +1,5 @@
 mod acting;
+mod chase;
 mod cloud;
 mod comparison;
 mod editor;
@@ -155,7 +156,7 @@ fn api(
             ensure!(
                 matches!(
                     police,
-                    "" | "all" | "radio" | "patrol" | "command" | "review"
+                    "" | "all" | "radio" | "patrol" | "command" | "review" | "chase"
                 ),
                 "Неизвестный раздел полиции"
             );
@@ -197,6 +198,8 @@ fn api(
                 if !police.is_empty()
                     && if police == "all" {
                         !acting::police::confirmed(r)
+                    } else if police == "chase" {
+                        !acting::police::chase(r)
                     } else {
                         acting::police::category(r) != police
                     }
@@ -545,6 +548,18 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
             path.metadata()?.len() < 100 * 1024 * 1024,
             "Слишком длинная запись"
         );
+        if v["part"].is_null()
+            && v["voice"].is_null()
+            && v["raw"] != true
+            && let Ok(row) = st.catalog.get(line)
+            && acting::police::chase(row)
+            && chase::dispatch(&row.selector)
+        {
+            let tmp = tempfile::tempdir_in(&st.config.root)?;
+            let audition = tmp.path().join("audition.wav");
+            voice_core::audio::convert(&path, &audition, "asetrate=32000,aresample=48000")?;
+            return Ok(("audio/wav", fs::read(audition)?));
+        }
         return Ok(("audio/wav", fs::read(path)?));
     }
     let value = api(st, &v, bytes, access, &author)?;
@@ -623,6 +638,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let config = Config::load()?;
+    if std::env::args().nth(1).as_deref() == Some("--chase") {
+        return chase::run(config, &std::env::args().skip(2).collect::<Vec<_>>());
+    }
     if std::env::args().nth(1).as_deref() == Some("--acting") {
         return acting::run(
             Studio::for_cli(config)?.as_ref(),

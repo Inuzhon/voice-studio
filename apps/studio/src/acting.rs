@@ -150,6 +150,12 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
+        [cmd, dest] if cmd == "police-steady" && valid_role(dest) => {
+            batch::steady(&dir, &st.config.root.join("acting").join(dest))
+        }
+        [cmd, dest] if cmd == "police-resume" && valid_role(dest) => {
+            batch::resume(&dir, &st.config.root.join("acting").join(dest))
+        }
         [cmd, alt] if cmd == "police-build" && valid_role(alt) => police_pack::build(st, &dir, alt),
         [cmd] if cmd == "police-build" => police_pack::build(st, &dir, ""),
         [cmd] if cmd == "police-verify" => police_pack::publish(st, &dir, "verify"),

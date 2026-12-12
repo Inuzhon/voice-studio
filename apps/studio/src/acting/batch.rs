@@ -172,6 +172,69 @@ pub(super) fn jobs(dir: &Path) -> Result<Vec<Trial>> {
     }
     Ok(list)
 }
+/// A separate plan for quiet radio delivery, with the same actor and translation.
+pub(super) fn steady(src: &Path, dest: &Path) -> Result<()> {
+    let mut list = jobs(src)?;
+    ensure!(
+        read(&src.join("locked-plan.json"))? == json!(list),
+        "План изменён"
+    );
+    for job in &mut list {
+        ensure!(job.mode == "police" && job.profile.starts_with("chase:"));
+        job.tuning.stability = 75;
+        job.tuning.seed = Some(92839);
+        job.tag.clear();
+    }
+    fs::create_dir(dest)?;
+    save(&dest.join("plan.json"), &list)
+}
+/// Fork a stopped run without repeating any request whose result is unknown.
+/// Preserve the original plan, pending markers and receipts for reconciliation.
+pub(super) fn resume(src: &Path, dest: &Path) -> Result<()> {
+    let all = jobs(src)?;
+    ensure!(
+        read(&src.join("locked-plan.json"))? == json!(all),
+        "План изменён"
+    );
+    let tmp = tempfile::tempdir_in(src.parent().context("Нет родителя")?)?;
+    let to = tmp.path().join("takes");
+    fs::create_dir(&to)?;
+    let mut list = vec![];
+    let mut skipped = vec![];
+    let mut copied = 0;
+    for job in all {
+        ensure!(job.mode == "police");
+        let base = src.join("takes").join(&job.key);
+        if base.with_extension("pending").try_exists()? {
+            skipped.push(job.key);
+            continue;
+        }
+        let receipt = base.with_extension("json");
+        let audio = base.with_extension("mp3");
+        if receipt.try_exists()? {
+            let meta = read(&receipt)?;
+            ensure!(meta["job"] == json!(job) && meta["cost"].is_u64() && audio.is_file());
+            fs::copy(receipt, to.join(&job.key).with_extension("json"))?;
+            fs::copy(audio, to.join(&job.key).with_extension("mp3"))?;
+            copied += 1;
+        } else {
+            ensure!(!audio.try_exists()?, "Аудио без квитанции")
+        }
+        list.push(job);
+    }
+    ensure!(!list.is_empty() && !skipped.is_empty());
+    save(&tmp.path().join("plan.json"), &list)?;
+    save(&tmp.path().join("locked-plan.json"), &list)?;
+    save(&tmp.path().join("excluded.json"), &skipped)?;
+    ensure!(!dest.try_exists()?, "Выбери новую подборку");
+    fs::rename(tmp.path(), dest)?;
+    println!(
+        "Сохранено {copied} · не отправлялись {} · исключено до сверки {}",
+        list.len() - copied,
+        skipped.len()
+    );
+    Ok(())
+}
 fn take(job: &Trial, folder: &Path) -> Result<u32> {
     let order = voice_providers::prepare(
         ELEVEN,
@@ -256,6 +319,37 @@ pub(super) fn run_batch(
     for job in pending.iter().take(n) {
         if premade {
             let row = st.catalog.get(&job.id)?;
+            if police::chase(row) && job.profile == format!("chase:{}", job.role) {
+                let receipt = read(
+                    &st.config
+                        .root
+                        .join("chase/jobs")
+                        .join(&job.role)
+                        .join("voice.json"),
+                )?;
+                let source = if crate::chase::dispatch(&row.selector) {
+                    row.selector.split('/').next().unwrap()
+                } else {
+                    &row.selector
+                };
+                ensure!(
+                    job.mode == "police"
+                        && row.status == "single"
+                        && row.hint == job.role
+                        && receipt["source"] == source
+                        && receipt["profile"] == job.profile
+                        && receipt["id"] == job.voice
+                        && voices
+                            .iter()
+                            .any(|v| v["category"] == "cloned" && v["id"] == job.voice),
+                    "Проверь голос патруля {}",
+                    job.role
+                );
+                if checked.insert(&job.voice) {
+                    eleven::check_receipt(&receipt)?;
+                }
+                continue;
+            }
             ensure!(
                 police::confirmed(row)
                     && row.status == "single"

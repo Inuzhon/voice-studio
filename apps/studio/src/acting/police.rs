@@ -42,10 +42,22 @@ pub(super) fn family(label: &str) -> &'static str {
         ""
     }
 }
+pub(crate) fn chase(row: &Line) -> bool {
+    row.archive == "audio.rpf"
+        && row.label.starts_with("AMBIENT_")
+        && row.bank.starts_with("audio/sfx/chase/")
+}
 pub(crate) fn confirmed(row: &Line) -> bool {
-    !family(&row.label).is_empty()
+    chase(row) || !family(&row.label).is_empty()
 }
 pub(crate) fn category(row: &Line) -> &'static str {
+    if chase(row) {
+        return match row.bank.split('/').nth(3) {
+            Some("radio") => "radio",
+            Some("command") => "command",
+            _ => "patrol",
+        };
+    }
     let group = family(&row.label);
     if !group.is_empty() {
         return group;
@@ -194,6 +206,9 @@ pub(super) fn scan(st: &Studio, dir: &Path) -> Result<()> {
     let mut catalog = vec![];
     let project = st.project.lock().unwrap();
     for row in &st.catalog.rows {
+        if chase(row) {
+            continue;
+        }
         let kind = category(row);
         if kind.is_empty() {
             continue;

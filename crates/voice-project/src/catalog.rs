@@ -94,6 +94,9 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn load(path: &Path) -> Result<Self> {
+        Self::load_with_ambient(path, None)
+    }
+    pub fn load_with_ambient(path: &Path, extra: Option<&Path>) -> Result<Self> {
         let mut reader = BufReader::new(
             File::open(path).with_context(|| format!("Нет индекса {}", path.display()))?,
         )
@@ -109,7 +112,19 @@ impl Catalog {
         let mut banks = BTreeSet::new();
         let mut unique = 0;
         let mut default = None;
-        for (i, s) in reader.enumerate() {
+        let mut supplement = None;
+        if let Some(extra) = extra
+            && extra.try_exists()?
+        {
+            let mut rows = BufReader::new(File::open(extra)?).lines();
+            ensure!(
+                rows.next().context("Нет заголовка фоновых реплик")??
+                    == head.trim_start_matches('\u{feff}'),
+                "Формат фоновых реплик"
+            );
+            supplement = Some(rows);
+        }
+        for (i, s) in reader.chain(supplement.into_iter().flatten()).enumerate() {
             let s = s?;
             let f: Vec<_> = s.split('\t').collect();
             ensure!(f.len() == 14, "Ошибка TSV, строка {}", i + 2);

@@ -178,6 +178,7 @@ export function Library({ onSelect }: { onSelect: () => void }) {
         >
           <option value="">Все реплики · без фильтра полиции</option>
           <option value="all">Полиция · все подборки</option>
+          <option value="chase">Полиция · открытый мир</option>
           <option value="radio">Полиция · радио и диспетчер</option>
           <option value="patrol">Полиция · разговоры патрулей</option>
           <option value="command">Полиция · команды и задержания</option>

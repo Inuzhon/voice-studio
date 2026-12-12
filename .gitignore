@@ -6,6 +6,7 @@ target/
 *.awc
 *.gguf
 *.tsv
+!/apps/studio/src/chase/patrol.tsv
 *.log
 .env
 .env.*

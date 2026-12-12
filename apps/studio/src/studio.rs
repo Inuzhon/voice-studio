@@ -67,7 +67,10 @@ impl Studio {
         Self::open(config, false)
     }
     fn open(config: Config, background: bool) -> Result<Arc<Self>> {
-        let catalog = Catalog::load(&config.index)?;
+        let catalog = Catalog::load_with_ambient(
+            &config.index,
+            Some(&config.root.join("chase/localized.tsv")),
+        )?;
         let project = catalog::load_project(&config.root)?;
         let (queue, worker) = if background {
             let (queue, worker) = Queue::open(&config.root, || Action::Score)?;
