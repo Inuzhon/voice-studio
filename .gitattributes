@@ -8,4 +8,4 @@
 *.md text eol=lf
 *.toml text eol=lf
 *.lock text eol=lf
-web/** text eol=lf
+apps/studio/web/** text eol=lf

@@ -63,7 +63,7 @@ WeSpeaker строит слепки из 256 чисел для оригинал�
 
 Для запуска из исходников нужны Rust stable, Node.js 24 с npm, FFmpeg в PATH, OpenRage CLI и индекс voices.tsv. [`.env.example`](.env.example) достаточно скопировать в `.env` рядом с `start.sh`. В файле нужно указать три пути, затем запускается `sh start.sh`.
 
-[Интерфейс и сценарии проверки](web/README.md) живут в `web/`. Cargo собирает React и встраивает его в `voice-studio.exe`. Для готового архива Node.js не нужен.
+[Интерфейс и сценарии проверки](apps/studio/web/README.md) живут в `apps/studio/web/`. Cargo собирает React и встраивает его в `voice-studio.exe`. Для готового архива Node.js не нужен.
 
 | Параметр | Что указать |
 | --- | --- |
@@ -81,8 +81,9 @@ WeSpeaker строит слепки из 256 чисел для оригинал�
 
 ```powershell
 cargo test --locked
-npm run format:check --prefix web
-npm test --prefix web
-cargo clippy --locked --all-targets -- -D warnings
+npm run format:check --prefix apps/studio/web
+npm test --prefix apps/studio/web
+cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
+

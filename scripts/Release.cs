@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 // Runs from the repository root. A checkout or an existing data folder is never copied.
-if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || !File.Exists("src/model-files.txt"))
+if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || !File.Exists("apps/studio/src/model-files.txt"))
     throw new InvalidOperationException("Run in Voice Studio on Windows x64.");
 if (args.Length > 1 || args.Length == 1 && args[0] != "--dry-run")
     throw new ArgumentException("Expected --dry-run or no arguments");
@@ -44,9 +44,8 @@ void Run(string program,params string[] argv)
 }
 try
 {
-    Run("cargo","build","--locked","--release","--target-dir",target,"--bin","voice-studio","--bin","opus-index","--bin","voice-pack");
-    foreach(var tool in new[]{"gigaam-worker","qwen-batch"})
-        Run("cargo","build","--locked","--release","--target-dir",target,"--manifest-path",tool+"/Cargo.toml");
+    Run("cargo","build","--locked","--release","--target-dir",target,
+        "-p","voice-studio","-p","opus-index","-p","voice-pack","-p","gigaam-worker","-p","qwen-batch");
     Run("dotnet","publish","scripts/Emotion.cs","-c","Release","-r","win-x64","--self-contained","true","-p:DebugType=None","-o",publish);
     using(var archive=ZipFile.Open(zip,ZipArchiveMode.Create))
     {

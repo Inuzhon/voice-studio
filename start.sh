@@ -43,7 +43,9 @@ build=no
 if [ ! -f "$exe" ] || [ ! -f ./target/release/voice-pack.exe ] || [ ! -f ./target/release/opus-index.exe ]; then
     build=yes
 else
-    newer=$(find src web/src web/index.html web/package*.json web/vite.config.ts web/tsconfig.json build.rs Cargo.toml Cargo.lock -newer "$exe" -print -quit)
+    newer=$(find apps/studio crates Cargo.toml Cargo.lock \
+        -type d \( -name target -o -name node_modules -o -name dist -o -name test-results -o -name playwright-report \) -prune -o \
+        -type f -newer "$exe" -print -quit)
     if [ -n "$newer" ]; then
         build=yes
     fi

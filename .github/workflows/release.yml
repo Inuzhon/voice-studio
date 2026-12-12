@@ -41,7 +41,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           choco install ffmpeg --yes --no-progress
       - name: Check and build React studio
-        working-directory: web
+        working-directory: apps/studio/web
         run: |
           npm ci --no-fund --no-audit
           if ($LASTEXITCODE) { exit 1 }
@@ -56,19 +56,14 @@ jobs:
           npm run test:e2e
       - name: Format and lint
         run: |
-          cargo fmt --check
+          cargo fmt --all --check
           if ($LASTEXITCODE) { exit 1 }
-          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --workspace --locked --all-targets -- -D warnings
       - name: Rust and audio tests
         run: |
-          cargo test --locked
+          cargo test --workspace --locked
           if ($LASTEXITCODE) { exit 1 }
           cargo test --locked --bin voice-studio synthetic_audio_roundtrip -- --ignored
-          if ($LASTEXITCODE) { exit 1 }
-          foreach ($crate in 'gigaam-worker','qwen-batch','vox-batch') {
-            cargo test --locked --manifest-path "$crate/Cargo.toml"
-            if ($LASTEXITCODE) { exit 1 }
-          }
       - name: Build, unpack and check the Windows package
         run: dotnet run --file scripts/Release.cs --
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
