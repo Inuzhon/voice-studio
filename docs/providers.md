@@ -14,7 +14,7 @@
 
 | Сервис | Выбор голоса |
 | --- | --- |
-| [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/) | Для первой пробы доступны Eleven v3 и Multilingual v2, также есть Flash v2.5 и Turbo v2.5. Кнопка [«Мои голоса»](https://elevenlabs.io/docs/api-reference/voices/search) загружает до 100 голосов аккаунта. Остальные voice_id вводятся вручную. |
+| [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert/) | В списке есть Eleven v3, v4, v4 Turbo, Multilingual v2, Flash v2.5 и Turbo v2.5. Доступ зависит от аккаунта. [«Мои голоса»](https://elevenlabs.io/docs/api-reference/voices/search) загружает до 100 голосов. Остальные voice_id вводятся вручную. В [кастинге](actors.md) можно оценить демо и создать голос. Только в разделе «Запись диктора» можно явно отправить выбранный WAV с подтверждением прав и согласия. |
 | [OpenRouter](https://openrouter.ai/collections/text-to-speech-models) | **Каталог моделей** запрашивает [актуальный список](https://openrouter.ai/api/v1/audio/speech/models) без ключа. Студия показывает варианты с перечисленными голосами и выдачей WAV или MP3. Доступность русского языка и произношение зависят от голоса. Для начала Gemini можно сверить с русскими голосами MAI Voice на одинаковом тексте. |
 | [Fish Audio](https://fish.audio/text-to-speech-api/) | Идентификатор доступного голоса можно ввести в поле **Голос провайдера**. Он передаётся как `reference_id`. |
 | [Yandex SpeechKit](https://yandex.cloud/ru/docs/speechkit/tts/request) | Нужен API-ключ сервисного аккаунта с доступом к синтезу и [голос API v1](https://yandex.cloud/ru/docs/speechkit/tts/voices), например `jane` или `filipp`. |
