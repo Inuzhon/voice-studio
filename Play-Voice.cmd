@@ -35,5 +35,5 @@ if /i "%~1"=="--check" (
   exit /b 0
 )
 set "VICTORY_STUDIO_BUILD=1"
-call "%ENGINE_DIR%\Play-Optimized.cmd" %*
+call "%ENGINE_DIR%\Play-Optimized.cmd" --set "VICTORY_VOICE_DIR=%VICTORY_VOICE_DIR%" --set-default VICTORY_LIST_LAZY=1 %*
 exit /b %errorlevel%
