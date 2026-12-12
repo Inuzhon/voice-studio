@@ -1,0 +1,142 @@
+.clip-title {
+  min-width: 0;
+  padding: 0 2px;
+}
+.clip-id {
+  min-width: 0;
+}
+.clip-id small {
+  display: block;
+  color: var(--accent);
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 10px;
+}
+.clip-id h1 {
+  font-size: 20px;
+  letter-spacing: -0.4px;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clip-actions {
+  gap: 4px;
+}
+.clip-actions .btn {
+  margin-left: 4px;
+}
+.draft-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.origin,
+.translation {
+  display: flex;
+  gap: 12px;
+  padding: 12px 14px;
+  align-items: flex-start;
+}
+.origin {
+  color: var(--muted);
+  background: #ffffff02;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--line);
+}
+.origin p {
+  margin: 0;
+  max-height: 65px;
+  overflow: auto;
+}
+.translation {
+  padding-bottom: 6px;
+}
+.lang {
+  font: 600 10px/19px var(--mono);
+  letter-spacing: 0.6px;
+  padding: 0 5px;
+  background: var(--raised);
+  border-radius: 5px;
+}
+.translation .lang {
+  background: var(--tint);
+  color: var(--accent);
+  margin-top: 2px;
+}
+.translation textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  max-height: 190px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 16px;
+  line-height: 1.45;
+  padding: 0;
+  resize: vertical;
+}
+.translation textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+.translation:focus-within {
+  box-shadow: inset 2px 0 var(--accent);
+  background: #ffffff02;
+}
+.translation .icon {
+  height: 24px;
+  width: 24px;
+}
+.draft-meta {
+  padding: 6px 14px 9px;
+  min-width: 0;
+  font-size: 11px;
+}
+.actor {
+  min-width: 0;
+  max-width: 38%;
+  color: var(--muted);
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+}
+.actor input {
+  width: 128px;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  padding: 4px;
+  height: 25px;
+}
+.draft-saved {
+  color: var(--good);
+  white-space: nowrap;
+  max-width: 36%;
+  overflow: hidden;
+  gap: 4px;
+}
+.draft-notes {
+  margin: 0 12px 10px;
+  width: calc(100% - 24px);
+}
+.change-warning {
+  margin: 0 12px 10px;
+  color: var(--accent);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+@media (max-width: 1180px) {
+  .clip-actions span,
+  .draft-length {
+    display: none;
+  }
+  .draft-saved {
+    margin-left: auto;
+  }
+}
