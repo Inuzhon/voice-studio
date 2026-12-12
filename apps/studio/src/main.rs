@@ -12,12 +12,11 @@ mod profiles;
 mod similarity;
 mod studio;
 mod team;
-mod vox;
 mod web;
 use voice_analysis::{delivery, splice};
 use voice_core::audio;
 use voice_project::catalog;
-use voice_speech::{asr, zonos};
+use voice_speech::asr;
 
 use anyhow::{Context, Result, bail, ensure};
 use catalog::{Config, Draft, Entry};
@@ -95,6 +94,8 @@ fn api(
         "matches" => st.matches(),
         "compareImport" => Ok(json!(st.import_comparison(id, arg(v, "mode")?)?)),
         "score" => Ok(json!(st.score()?)),
+        "chapterPlan" if author.owner() => st.chapter(v, None),
+        "chapterRun" if author.owner() => st.chapter(v, Some(arg(v, "digest")?)),
         "voices" => Ok(json!(st.voices()?)),
         "voice" => st.create_voice(id, arg(v, "take")?, arg(v, "name")?),
         "recognize" => Ok(json!(st.recognize(id, arg(v, "take")?)?)),
@@ -103,25 +104,23 @@ fn api(
             if !author.owner() {
                 for j in &mut jobs {
                     j.path = None;
+                    if j.state == "failed" {
+                        j.message = "Не удалось выполнить задание".into();
+                    }
                 }
             }
             Ok(serde_json::to_value(jobs)?)
         }
-        "cancel" => {
-            let mut jobs = st.jobs.lock().unwrap();
-            let key = arg(v, "job")?;
-            let j = jobs
-                .iter_mut()
-                .find(|j| {
-                    j.key == key && (j.state == "waiting" || j.state == "running" && j.stoppable)
-                })
-                .context("Задание нельзя остановить")?;
-            if j.state == "running" {
-                j.stop_requested = true;
-                return Ok(json!(true));
-            }
-            j.state = "cancelled".into();
-            j.message = "Отменено".into();
+        "cancel" if author.owner() => {
+            st.cancel_job(arg(v, "job")?)?;
+            Ok(json!(true))
+        }
+        "priority" if author.owner() => {
+            let priority = v["priority"]
+                .as_i64()
+                .filter(|n| (-1..=1).contains(n))
+                .context("Неизвестный приоритет")?;
+            st.prioritize_job(arg(v, "job")?, priority as i8)?;
             Ok(json!(true))
         }
         "list" => {
@@ -562,11 +561,11 @@ fn main() -> Result<()> {
         return models::cli(&config.root);
     }
     if std::env::args().nth(1).as_deref() == Some("--prologue") {
-        return emotion::run(Studio::new(config)?.as_ref());
+        return emotion::run(Studio::for_cli(config)?.as_ref());
     }
     if std::env::args().nth(1).as_deref() == Some("--leads") {
         return leads::run(
-            Studio::new(config)?.as_ref(),
+            Studio::for_cli(config)?.as_ref(),
             std::env::args().nth(2).as_deref().unwrap_or("scan"),
         );
     }

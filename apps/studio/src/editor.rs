@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+pub use voice_engine::synth;
 pub use voice_project::editor::{Montage, Recipe, Step};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -100,13 +101,7 @@ impl Fragment {
             self.start < self.end && self.end <= samples,
             "Некорректное выделение"
         );
-        ensure!(
-            matches!(
-                self.engine.as_str(),
-                "VoxCPM2" | "ZONOS3-Mini" | "Qwen3-TTS"
-            ),
-            "Выбери модель"
-        );
+        ensure!(voice_engine::is_local(&self.engine), "Выбери модель");
         ensure!(
             !self.text.trim().is_empty() && self.text.chars().count() <= 500,
             "Нужно от 1 до 500 символов"
@@ -177,23 +172,6 @@ impl Fragment {
         let dest = dir.join(key);
         fs::rename(tmp.path(), &dest)?;
         Ok((format!("Фрагмент готов · {seconds:.2} с"), dest))
-    }
-}
-pub fn synth(
-    root: &Path,
-    engine: &str,
-    text: &str,
-    style: &str,
-    sample: Option<&Path>,
-    out: &Path,
-) -> Result<()> {
-    match engine {
-        "VoxCPM2" => crate::vox::synth(&root.join("vox"), text, style, sample, out),
-        "Qwen3-TTS" => {
-            crate::night::synth(root, text, sample.context("Нужен образец голоса")?, out)
-        }
-        "ZONOS3-Mini" => crate::zonos::synth(&root.join("zonos"), text, style, sample, out),
-        _ => bail!("Неизвестная модель"),
     }
 }
 pub trait RecipeExt {

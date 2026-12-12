@@ -10,7 +10,10 @@ voice-speech.workspace = true
 voice-analysis.workspace = true
 voice-project.workspace = true
 voice-providers.workspace = true
+voice-engine.workspace = true
+voice-jobs.workspace = true
 voice-live.workspace = true
+voice-pipeline.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -22,6 +25,3 @@ fs2.workspace = true
 sha2.workspace = true
 blake3.workspace = true
 regex.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }

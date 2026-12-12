@@ -24,6 +24,25 @@ const PART: &str = "cccccccccccccccccccccccccccccccc";
 const ABSENT: &str = "dddddddddddddddddddddddddddddddd";
 const LEN: usize = 24000;
 
+#[test]
+fn cli_and_server_do_not_compete_for_the_queue() -> Result<()> {
+    let f = Fixture::new()?;
+    let config = &f.studio.config;
+    let cli = Studio::for_cli(Config {
+        root: config.root.clone(),
+        index: config.index.clone(),
+        tools: Tools {
+            cli: config.tools.cli.clone(),
+            game: config.tools.game.clone(),
+            victory: config.tools.victory.clone(),
+        },
+    })?;
+    assert!(cli.score().is_err());
+    assert!(cli.jobs.lock().unwrap().is_empty());
+    assert!(f.studio.jobs.lock().unwrap().is_empty());
+    Ok(())
+}
+
 fn wav(path: &Path, samples: &[i16]) -> Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let mut writer = hound::WavWriter::create(

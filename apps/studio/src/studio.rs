@@ -3,47 +3,29 @@ use crate::{
     catalog::{self, Catalog, Config, Draft, Entry, Project, Take},
     delivery,
     editor::{self, RecipeExt},
-    profiles, vox, zonos,
+    profiles,
 };
 use anyhow::{Context, Result, bail, ensure};
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex},
 };
 use voice_core::archive;
+mod chapter;
+#[cfg(test)]
+pub use voice_jobs::Job;
+use voice_jobs::{History, Policy, Queue};
+use voice_pipeline::{Cast, CastRequest, new_take};
+pub use voice_pipeline::{id, now};
 
-pub fn id() -> String {
-    format!("{:032x}", rand::random::<u128>())
-}
-pub fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-#[derive(Serialize, Clone)]
-pub struct Job {
-    pub winner: Option<String>,
-    pub stoppable: bool,
-    pub stop_requested: bool,
-    pub key: String,
-    pub line: String,
-    pub title: String,
-    pub state: String,
-    pub message: String,
-    pub path: Option<PathBuf>,
-    pub created: u64,
-}
 enum Action {
     ImportPart(editor::Fragment, tempfile::TempPath),
     Fragment(editor::Fragment),
     Montage(editor::Publish),
     Cast(Box<Cast>),
+    Chapter(Box<voice_pipeline::ChapterPlan>),
     Score,
     Build {
         format: Option<archive::Format>,
@@ -62,11 +44,7 @@ enum Action {
         take: String,
     },
 }
-struct Task {
-    key: String,
-    line: String,
-    action: Action,
-}
+type Task = voice_jobs::Task<Action>;
 pub struct Studio {
     pub session: Mutex<crate::live::relay::Session>,
     pub library: Mutex<crate::live::library::Library>,
@@ -74,15 +52,29 @@ pub struct Studio {
     pub config: Config,
     pub catalog: Catalog,
     pub project: Mutex<Project>,
-    pub jobs: Mutex<VecDeque<Job>>,
-    tx: mpsc::Sender<Task>,
+    pub jobs: History,
+    queue: Queue<Action>,
     original_lock: Mutex<()>,
 }
 impl Studio {
     pub fn new(config: Config) -> Result<Arc<Self>> {
+        Self::open(config, true)
+    }
+    pub fn for_cli(config: Config) -> Result<Arc<Self>> {
+        Self::open(config, false)
+    }
+    fn open(config: Config, background: bool) -> Result<Arc<Self>> {
         let catalog = Catalog::load(&config.index)?;
         let project = catalog::load_project(&config.root)?;
-        let (tx, rx) = mpsc::channel::<Task>();
+        let (queue, worker) = if background {
+            let (queue, worker) = Queue::open(&config.root, || Action::Score)?;
+            (queue, Some(worker))
+        } else {
+            (Queue::detached(), None)
+        };
+        // A crash during analysis leaves a warning, not permission to start
+        // the same operation again through the missing-metrics check below.
+        let restored = !queue.history().lock().unwrap().is_empty();
         let studio = Arc::new(Self {
             session: Mutex::default(),
             library: Mutex::default(),
@@ -90,58 +82,42 @@ impl Studio {
             config,
             catalog,
             project: Mutex::new(project),
-            jobs: Mutex::default(),
-            tx,
+            jobs: queue.history(),
+            queue,
             original_lock: Mutex::new(()),
         });
-        let weak = Arc::downgrade(&studio);
-        std::thread::Builder::new()
-            .name("voice-render".into())
-            .spawn(move || {
-                for task in rx {
-                    let Some(worker) = weak.upgrade() else { break };
-                    let key = task.key.clone();
+        let Some(worker) = worker else {
+            return Ok(studio);
+        };
+        worker.start(
+            Arc::downgrade(&studio),
+            |st| {
+                ensure!(
+                    fs2::available_space(&st.config.root)? > 100_000_000,
+                    "Недостаточно места"
+                );
+                Ok(())
+            },
+            |st, task| {
+                let path = st.folder(&task.line).ok().map(|dir| dir.join(&task.key));
+                let key = task.key.clone();
+                st.run(task).inspect_err(|_| {
+                    if let Some(path) = path
+                        && path.join("raw.wav").is_file()
+                        && let Some(j) = st.jobs.lock().unwrap().iter_mut().find(|j| j.key == key)
                     {
-                        let mut jobs = worker.jobs.lock().unwrap();
-                        let Some(job) = jobs
-                            .iter_mut()
-                            .find(|j| j.key == key && j.state == "waiting")
-                        else {
-                            continue;
-                        };
-                        job.state = "running".into();
+                        j.path = Some(path);
                     }
-                    let result =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.run(task)))
-                            .unwrap_or_else(|_| Err(anyhow::anyhow!("Обработка прервалась")));
-                    let mut jobs = worker.jobs.lock().unwrap();
-                    if let Some(j) = jobs.iter_mut().find(|j| j.key == key) {
-                        match result {
-                            Ok((message, path)) => {
-                                j.state = "done".into();
-                                j.message = message;
-                                j.path = Some(path);
-                            }
-                            Err(e) => {
-                                j.state = "failed".into();
-                                j.message = format!("{e:#}").chars().take(1800).collect();
-                                if let Ok(dir) = worker.folder(&j.line) {
-                                    let job_dir = dir.join(&key);
-                                    if job_dir.join("raw.wav").is_file() {
-                                        j.path = Some(job_dir);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            })?;
-        if studio
-            .project
-            .lock()
-            .unwrap()
-            .values()
-            .any(|e| e.takes.iter().any(|t| t.delivery.is_none()))
+                })
+            },
+        )?;
+        if !restored
+            && studio
+                .project
+                .lock()
+                .unwrap()
+                .values()
+                .any(|e| e.takes.iter().any(|t| t.delivery.is_none()))
         {
             studio.score()?;
         }
@@ -201,41 +177,33 @@ impl Studio {
             .join(take)
             .join(if raw { "raw.wav" } else { "ready.wav" }))
     }
+    pub fn cancel_job(&self, key: &str) -> Result<()> {
+        self.queue.cancel(key)
+    }
+
+    pub fn prioritize_job(&self, key: &str, priority: i8) -> Result<()> {
+        self.queue.prioritize(key, priority)
+    }
+
     fn enqueue(&self, line: &str, title: String, action: Action) -> Result<String> {
-        let key = id();
-        let mut jobs = self.jobs.lock().unwrap();
-        ensure!(
-            jobs.iter()
-                .filter(|j| matches!(j.state.as_str(), "waiting" | "running"))
-                .count()
-                < 100,
-            "Очередь заполнена"
-        );
-        jobs.push_front(Job {
-            winner: None,
-            stoppable: matches!(action, Action::Cast(_) | Action::Score),
-            stop_requested: false,
-            key: key.clone(),
+        let policy = Policy {
+            priority: match &action {
+                Action::Chapter(_) | Action::Score => -1,
+                Action::ImportPart(..) | Action::Fragment(_) | Action::Montage(_) => 1,
+                _ => 0,
+            },
+            stoppable: matches!(action, Action::Cast(_) | Action::Chapter(_) | Action::Score),
+            recover_waiting: matches!(action, Action::Score),
+        };
+        self.queue.enqueue(
+            Task {
+                key: id(),
+                line: line.into(),
+                action,
+            },
             title,
-            line: line.into(),
-            state: "waiting".into(),
-            message: "В очереди".into(),
-            path: None,
-            created: now(),
-        });
-        if jobs.len() > 200
-            && let Some(i) = jobs
-                .iter()
-                .rposition(|j| !matches!(j.state.as_str(), "waiting" | "running"))
-        {
-            jobs.remove(i);
-        }
-        self.tx.send(Task {
-            key: key.clone(),
-            line: line.into(),
-            action,
-        })?;
-        Ok(key)
+            policy,
+        )
     }
     pub fn import_comparison(&self, line: &str, mode: &str) -> Result<String> {
         let row = self.catalog.get(line)?;
@@ -299,7 +267,7 @@ impl Studio {
         }
         let input = match engine.as_str() {
             _ if remote.is_some() => None,
-            "VoxCPM2" | "ZONOS3-Mini" | "Qwen3-TTS" => {
+            name if voice_engine::is_local(name) => {
                 ensure!(!draft.text.trim().is_empty(), "Введи текст дубля");
                 None
             }
@@ -387,28 +355,27 @@ impl Studio {
         )
     }
     fn run(&self, t: Task) -> Result<(String, PathBuf)> {
-        let progress = |s: &str| {
-            if let Some(j) = self
-                .jobs
-                .lock()
-                .unwrap()
-                .iter_mut()
-                .find(|j| j.key == t.key)
-            {
-                j.message = s.to_string()
-            }
-        };
+        let progress = |s: &str| self.queue.progress(&t.key, s);
         let root = &self.config.root;
-        ensure!(
-            fs2::available_space(root)? > 100_000_000,
-            "Недостаточно места"
-        );
         match t.action {
             Action::Fragment(f) => f.generate(self, &t.line, &t.key, &progress, None),
             Action::ImportPart(f, path) => {
                 f.generate(self, &t.line, &t.key, &progress, Some(&path))
             }
-            Action::Cast(cast) => self.cast(&t.line, &t.key, *cast, &progress),
+            Action::Cast(cast) => {
+                let outcome = self.cast(&t.line, &t.key, *cast, &progress)?;
+                if let Some(j) = self
+                    .jobs
+                    .lock()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|j| j.key == t.key)
+                {
+                    j.winner = Some(outcome.winner.clone());
+                }
+                Ok((outcome.summary, self.folder(&t.line)?.join(outcome.winner)))
+            }
+            Action::Chapter(plan) => self.run_chapter(&t.key, *plan, &progress),
             Action::Montage(p) => {
                 progress("Собираю фрагменты");
                 let (draft, reference) = p.draft(self, &t.line)?;
@@ -570,34 +537,16 @@ impl Studio {
                     } else {
                         fs::copy(path, &raw)?;
                     }
-                } else if let Some(order) = remote {
-                    progress("Получаю речь от провайдера");
-                    order.render(&draft.text, &raw)?;
                 } else {
-                    progress("Синтез речи");
-                    match engine.as_str() {
-                        "Qwen3-TTS" => crate::night::synth(
-                            root,
-                            &draft.text,
-                            reference.context("Укажи образец")?,
-                            &raw,
-                        )?,
-                        "VoxCPM2" => vox::synth(
-                            &root.join("vox"),
-                            &draft.text,
-                            &draft.style,
-                            reference,
-                            &raw,
-                        )?,
-                        "ZONOS3-Mini" => zonos::synth(
-                            &root.join("zonos"),
-                            &draft.text,
-                            &draft.zonos_style,
-                            reference,
-                            &raw,
-                        )?,
-                        _ => bail!("Неизвестная модель"),
-                    }
+                    let renderer = voice_engine::Engine::new(&engine, remote.as_deref())?;
+                    progress(renderer.progress());
+                    renderer.render(
+                        root,
+                        &draft.text,
+                        renderer.style(&draft.style, &draft.zonos_style),
+                        reference,
+                        &raw,
+                    )?;
                 }
                 progress("Проверяю длительность и громкость");
                 let result = audio::align(&dir, &raw, &original, settings)
@@ -625,7 +574,7 @@ impl Studio {
         drop(p);
         json!({"total":self.catalog.rows.len(),"unique":self.catalog.unique,"banks":self.catalog.banks,"initial":self.catalog.default,
             "root":root,"free":fs2::available_space(root).unwrap_or(0),"packages":packages,"takes":takes,"recognition":crate::asr::installed(&root.join("gigaam")),
-            "models":{"VoxCPM2":vox::status(&root.join("vox")),"ZONOS3-Mini":zonos::status(&root.join("zonos")),"Qwen3-TTS":crate::night::status(root)}})
+            "models":voice_engine::status(root)})
     }
 }
 impl Studio {
@@ -715,100 +664,6 @@ impl Studio {
         Ok(Value::Array(rows))
     }
 }
-fn new_take(
-    id: String,
-    source: String,
-    draft: Draft,
-    reference: String,
-    result: audio::ResultAudio,
-    offset: u32,
-) -> Take {
-    Take {
-        id,
-        source,
-        draft,
-        reference,
-        metrics: result.metrics,
-        created: now(),
-        raw_ms: result.raw_ms,
-        ratio: result.ratio,
-        gain: result.gain,
-        offset,
-        transcript: None,
-        similarity: None,
-        delivery: None,
-        profile: None,
-        montage: None,
-        series: None,
-    }
-}
-#[derive(Clone, serde::Deserialize)]
-struct CastRequest {
-    engines: Vec<String>,
-    rounds: u8,
-    /// Zero means try all requested variants.
-    target: f64,
-    voice_min: f64,
-}
-impl CastRequest {
-    fn check(&self) -> Result<()> {
-        ensure!(
-            (1..=3).contains(&self.engines.len())
-                && self
-                    .engines
-                    .iter()
-                    .all(|e| matches!(e.as_str(), "ZONOS3-Mini" | "VoxCPM2" | "Qwen3-TTS"))
-                && self
-                    .engines
-                    .iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-                    == self.engines.len(),
-            "Выбери от одной до трёх разных моделей"
-        );
-        ensure!(
-            (1..=6).contains(&self.rounds)
-                && (0.0..=100.0).contains(&self.target)
-                && (0.0..=100.0).contains(&self.voice_min),
-            "Проверь число проб и порог"
-        );
-        Ok(())
-    }
-}
-#[derive(Clone)]
-struct Cast {
-    request: CastRequest,
-    draft: Draft,
-    settings: Settings,
-    reference: String,
-}
-fn next_seed(style: &str, round: u8) -> String {
-    if round == 0 {
-        return style.to_owned();
-    }
-    let mut parts: Vec<String> = style
-        .split([',', ';', '\n'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let mut seed = 1;
-    parts.retain(|p| {
-        if let Some(Ok(s)) = p
-            .to_lowercase()
-            .strip_prefix("seed=")
-            .map(|v| v.parse::<i32>())
-        {
-            seed = s;
-            false
-        } else {
-            true
-        }
-    });
-    let updated = seed.wrapping_add(round as i32) & i32::MAX;
-    parts.push(format!("seed={updated}"));
-    parts.join(", ")
-}
 impl Studio {
     pub fn import_part(&self, line: &str, v: &Value, bytes: Vec<u8>) -> Result<String> {
         let row = self.catalog.get(line)?;
@@ -846,46 +701,24 @@ impl Studio {
         self.enqueue(line, format!("Монтаж · {}", row.wave), Action::Montage(req))
     }
     fn stopping(&self, key: &str) -> bool {
-        self.jobs
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|j| j.key == key && j.stop_requested)
+        self.queue.stopping(key)
     }
     fn finish(&self, line: &str, take: &mut Take, progress: &dyn Fn(&str)) -> Result<String> {
-        let root = &self.config.root;
-        let ready = self.take_path(line, &take.id, false)?;
-        let wav = self.original(line)?;
-        progress("Проверяю слова через GigaAM v4");
-        let mut message = "Дубль готов".to_string();
-        match crate::asr::transcribe(&root.join("gigaam"), &ready, &take.draft.text) {
-            Ok(t) => take.transcript = Some(t),
-            Err(e) => message.push_str(&format!(" · без проверки слов · {e:#}")),
-        }
-        progress("Сравниваю голоса");
-        match crate::similarity::compare(root, &wav, &ready) {
-            Ok(s) => {
-                message.push_str(&format!(" · сходство {:.1}%", s.percent()));
-                take.similarity = Some(s);
-            }
-            Err(e) => message.push_str(&format!(" · без оценки тембра · {e:#}")),
-        }
-        if take.reference.starts_with("profile:") {
-            match profiles::assess(self, &take.reference, &ready) {
-                Ok(p) => take.profile = Some(p),
-                Err(e) => message.push_str(&format!(" · профиль не оценён · {e:#}")),
-            }
-        }
-        progress("Сопоставляю темп и интонацию");
-        match delivery::compare(&wav, &ready) {
-            Ok(d) => take.delivery = Some(d),
-            Err(e) => message.push_str(&format!(" · без оценки подачи · {e:#}")),
-        }
+        let message = voice_pipeline::assess(
+            &self.config.root,
+            &self.original(line)?,
+            &self.take_path(line, &take.id, false)?,
+            take,
+            progress,
+        );
+        self.store_take(line, take)?;
+        Ok(message)
+    }
+    fn store_take(&self, line: &str, take: &Take) -> Result<()> {
         self.update(line, |entry| {
             entry.takes.push(take.clone());
             Ok(())
-        })?;
-        Ok(message)
+        })
     }
     fn cast(
         &self,
@@ -893,139 +726,25 @@ impl Studio {
         key: &str,
         cast: Cast,
         progress: &dyn Fn(&str),
-    ) -> Result<(String, PathBuf)> {
+    ) -> Result<voice_pipeline::Outcome> {
         let original = self.original(line)?;
         let sample = match cast.reference.as_str() {
             "" => None,
             "original" => Some(original.clone()),
-            s => Some(self.reference(s)?),
+            other => Some(self.reference(other)?),
         };
-        let request = cast.request;
-        let total = request.rounds as usize * request.engines.len();
-        let mut best: Option<(bool, bool, f64, String)> = None;
-        let mut errors = Vec::new();
-        let mut completed = 0;
-        let mut passed = false;
-        let mut stopped = false;
-        'rounds: for round in 0..request.rounds {
-            for engine in &request.engines {
-                if self.stopping(key) {
-                    stopped = true;
-                    break 'rounds;
-                }
-                let num = completed + errors.len() + 1;
-                let show = |s: &str| progress(&format!("Проба {num}/{total} · {engine} · {s}"));
-                let run = || -> Result<Take> {
-                    ensure!(
-                        fs2::available_space(&self.config.root)? > 100_000_000,
-                        "Недостаточно места"
-                    );
-                    let mut draft = cast.draft.clone();
-                    draft.zonos_style = next_seed(
-                        &draft.zonos_style,
-                        if engine == "ZONOS3-Mini" { round } else { 0 },
-                    );
-                    let style = if engine == "ZONOS3-Mini" {
-                        &draft.zonos_style
-                    } else {
-                        &draft.style
-                    };
-                    let uid = id();
-                    let dir = self.folder(line)?.join(&uid);
-                    fs::create_dir(&dir)?;
-                    let raw = dir.join("raw.wav");
-                    show("Синтез речи");
-                    let default_voice = engine == "Qwen3-TTS" && sample.is_none();
-                    editor::synth(
-                        &self.config.root,
-                        engine,
-                        &draft.text,
-                        style,
-                        if default_voice {
-                            Some(&original)
-                        } else {
-                            sample.as_deref()
-                        },
-                        &raw,
-                    )?;
-                    show("Подгоняю длительность");
-                    let result = audio::align(&dir, &raw, &original, cast.settings)?;
-                    let mut take = new_take(
-                        uid,
-                        engine.clone(),
-                        draft,
-                        if default_voice {
-                            "original".to_owned()
-                        } else {
-                            cast.reference.clone()
-                        },
-                        result,
-                        cast.settings.offset,
-                    );
-                    take.series = Some(key.to_owned());
-                    self.finish(line, &mut take, &show)?;
-                    Ok(take)
-                };
-                match run() {
-                    Ok(t) => {
-                        completed += 1;
-                        let exact = t.transcript.as_ref().is_some_and(|s| s.exact);
-                        let rank = voice_project::ranking::rank(&t);
-                        let voice = if cast.reference.starts_with("profile:") {
-                            t.profile.as_ref().map(|p| p.percent)
-                        } else {
-                            t.similarity.as_ref().map(|s| s.percent())
-                        };
-                        let meets = exact
-                            && voice.is_some_and(|v| v >= request.voice_min)
-                            && t.delivery.is_some();
-                        let candidate = (meets, exact, rank, t.id);
-                        if best
-                            .as_ref()
-                            .is_none_or(|b| (meets, exact, rank) > (b.0, b.1, b.2))
-                        {
-                            best = Some(candidate)
-                        }
-                        if request.target > 0. && rank >= request.target && meets {
-                            passed = true
-                        }
-                    }
-                    Err(e) => errors.push(format!("{engine} · {e:#}")),
-                }
-            }
-            if passed {
-                break;
-            }
+        voice_pipeline::Session {
+            root: &self.config.root,
+            original: &original,
+            folder: &self.folder(line)?,
+            sample: sample.as_deref(),
         }
-        let Some((ok, _, points, winner)) = best else {
-            bail!(
-                "{}",
-                errors.first().map_or("Кастинг остановлен", String::as_str)
-            )
-        };
-        if let Some(j) = self.jobs.lock().unwrap().iter_mut().find(|j| j.key == key) {
-            j.winner = Some(winner.clone());
-        }
-        let mut summary = format!("Дублей {completed} · лучший {points:.1} из 100");
-        if stopped {
-            summary.push_str(" · остановлено")
-        } else if passed {
-            summary.push_str(" · цель достигнута")
-        } else if !ok || request.target > 0. {
-            summary.push_str(" · нужна проверка")
-        }
-        if let Some(err) = errors.first() {
-            summary.push_str(&format!(" · ошибок {} · {err}", errors.len()));
-        }
-        Ok((
-            summary.chars().take(900).collect(),
-            self.folder(line)?.join(winner),
-        ))
+        .cast(
+            key,
+            cast,
+            || self.stopping(key),
+            |take| self.store_take(line, take),
+            progress,
+        )
     }
-}
-#[test]
-fn casting_seeds() {
-    assert_eq!(next_seed("seed=7, радость", 2), "радость, seed=9");
-    assert_eq!(next_seed("", 1), "seed=2");
-    assert_eq!(next_seed("seed=2147483647", 1), "seed=0");
 }

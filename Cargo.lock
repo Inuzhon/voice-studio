@@ -804,11 +804,13 @@ dependencies = [
  "tiny_http",
  "voice-analysis",
  "voice-core",
+ "voice-engine",
+ "voice-jobs",
  "voice-live",
+ "voice-pipeline",
  "voice-project",
  "voice-providers",
  "voice-speech",
- "windows-sys",
 ]
 
 [[package]]
