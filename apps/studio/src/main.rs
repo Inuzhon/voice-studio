@@ -659,6 +659,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let config = Config::load()?;
+    voice_live::configure_engine(&config.tools.inspector)?;
     if std::env::args().nth(1).as_deref() == Some("--chase") {
         return chase::run(config, &std::env::args().skip(2).collect::<Vec<_>>());
     }

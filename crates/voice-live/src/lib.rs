@@ -40,7 +40,22 @@ fn arg<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 pub const TABLE_BYTES: u64 = 64 * 1024 * 1024;
-const WAV_BYTES: u64 = 512 * 1024 * 1024;
+static PCM_MIB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// Bind the PCM limit once, before starting any services or reading a table.
+/// Standalone consumers retain the original VIctory ceiling.
+pub fn configure_engine(inspector: &Path) -> Result<()> {
+    let limit = if inspector.ends_with("vodka.exe") {
+        1024
+    } else {
+        512
+    };
+    ensure!(
+        *PCM_MIB.get_or_init(|| limit) == limit,
+        "Перезапусти студию для смены движка"
+    );
+    Ok(())
+}
 pub const MAX_SAMPLES: u32 = 48_000 * 180;
 const MAX_ENTRIES: usize = 10_000;
 static WRITER: Mutex<()> = Mutex::new(());
@@ -152,9 +167,10 @@ impl Table {
                 bytes += u64::from(entry.samples) * 2;
             }
         }
+        let limit = PCM_MIB.get().copied().unwrap_or(512);
         ensure!(
-            bytes <= WAV_BYTES,
-            "Суммарный размер дублей превышает 512 МиБ"
+            bytes <= limit << 20,
+            "Суммарный размер дублей превышает {limit} МиБ"
         );
         Ok(())
     }
