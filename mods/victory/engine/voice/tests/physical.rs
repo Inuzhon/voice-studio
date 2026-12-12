@@ -61,8 +61,8 @@ fn replay_physical_dialogue() {
         fs::create_dir(&dir).expect("use a fresh VICTORY_VOICE_DIR for worker replay");
         fs::copy(live.join("current.json"), dir.join("current.json")).unwrap();
         if std::env::var("VICTORY_VOICE_TEST_RELAY").as_deref() == Ok("1") {
-            // Explicit opt-in: decoder counters reach the local Studio, but
-            // all replay journals and hotkeys stay isolated from the game.
+            // Explicit opt-in: send decoder counters to the local Studio but
+            // keep all replay journals and hotkeys isolated from the game.
             fs::copy(live.join("studio.sync"), dir.join("studio.sync")).unwrap();
         }
         let table: serde_json::Value =
@@ -85,7 +85,7 @@ fn replay_physical_dialogue() {
     if rx.is_none() {
         prepare_voice().unwrap();
         let active = LIVE.get().unwrap().as_ref().unwrap();
-        let count = active.book.read().unwrap().1.len();
+        let count = active.book.read().unwrap().active.1.len();
         assert!(count > 0);
         println!(
             "catalogue ready before XApuConnect after {:?}, {count} anchors",

@@ -1,7 +1,7 @@
 //! Single publisher for the local live directory. An incomplete update never
-//! exposes a partial set of recordings to the title. Retired editions
-//! stay alive here so a decoder dropping its cursor does not free a large book.
-use super::{Book, Bridge, Hit, Line, Packet, relay::Relay};
+//! exposes a partial set of recordings to the title. Keep retired editions
+//! alive here so a decoder dropping its cursor does not free a large book.
+use super::{Book, Bridge, Edition, Hit, Line, Packet, global, relay::Relay};
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -35,7 +35,7 @@ struct Stamp {
     frames: usize,
 }
 
-fn check(ok: bool, msg: &'static str) -> io::Result<()> {
+pub(super) fn check(ok: bool, msg: &'static str) -> io::Result<()> {
     if ok {
         Ok(())
     } else {
@@ -43,7 +43,7 @@ fn check(ok: bool, msg: &'static str) -> io::Result<()> {
     }
 }
 
-fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(super) fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let file = fs::File::open(path)?;
     let meta = file.metadata()?;
     check(meta.is_file() && meta.len() <= limit, "oversize file")?;
@@ -147,12 +147,18 @@ pub(super) fn load(dir: &Path) -> io::Result<Book> {
 
 pub(super) const MISSING_BYTES: u64 = 2 << 20;
 
-// Only the voice worker writes here. One previous segment is kept so the
-// studio can catch up across a rotation without holding the writer open.
+// PID alone may be recycled. Use the same timestamp for the whole process.
+pub(super) fn session_ms() -> u64 {
+    static SESSION: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *SESSION.get_or_init(|| {
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+    })
+}
+
 fn missing(dir: &Path, hit: Hit, seq: u64, millis: u128, relay: &mut Relay) -> io::Result<()> {
     let record = serde_json::to_vec(&serde_json::json!({
         "id": String::from_utf8_lossy(&hit.id), "seq": seq,
-        "at_ms": millis, "pid": std::process::id()
+        "at_ms": millis, "pid": std::process::id(), "session_ms": session_ms()
     }))?;
     append(dir, "missing", record, relay)
 }
@@ -172,7 +178,18 @@ fn write_record(dir: &Path, name: &str, path: &Path, record: &[u8]) -> io::Resul
         .open(path)?;
     if file.metadata()?.len() > MISSING_BYTES - record.len() as u64 {
         drop(file);
-        fs::rename(path, dir.join(format!("{name}.1.jsonl")))?;
+        let old = dir.join(format!("{name}.1.jsonl"));
+        // Only missing lines need permanent history while Studio is offline.
+        // The much busier playback diagnostics retain their bounded rotation.
+        if name == "missing" && old.try_exists()? {
+            let archive = dir.join("missing-archive");
+            fs::create_dir_all(&archive)?;
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let dest = archive.join(format!("{}-{stamp}.jsonl", std::process::id()));
+            check(!dest.try_exists()?, "voice archive conflict")?;
+            fs::rename(&old, dest)?;
+        }
+        fs::rename(path, old)?;
         file = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -181,14 +198,14 @@ fn write_record(dir: &Path, name: &str, path: &Path, record: &[u8]) -> io::Resul
     file.write_all(record)
 }
 
-// A bounded record of decoded audio is kept, even when the last event was
+// Keep a bounded record of decoded audio, even when the last event was
 // ambience. This measures frames written before the game's own mixer.
 #[cfg(test)]
-pub(super) fn report(dir: &Path, book: &Book) -> io::Result<()> {
-    report_to(dir, book, &mut Relay::default())
+pub(super) fn report(dir: &Path, edition: &Edition) -> io::Result<()> {
+    report_to(dir, &edition.active, (edition.index.lines, edition.index.pairs), &mut Relay::default())
 }
 
-fn report_to(dir: &Path, book: &Book, relay: &mut Relay) -> io::Result<()> {
+fn report_to(dir: &Path, book: &Book, global: (u32, u32), relay: &mut Relay) -> io::Result<()> {
     use super::{DUAL, MONO, Relaxed, STEREO};
     let mut routes = Vec::new();
     for line in &book.0 {
@@ -211,6 +228,7 @@ fn report_to(dir: &Path, book: &Book, relay: &mut Relay) -> io::Result<()> {
     let record = serde_json::to_vec(&serde_json::json!({
             "at_ms": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
             "pid": std::process::id(), "mono": mono, "dual": dual, "stereo": stereo,
+            "session_ms": session_ms(), "global_lines": global.0, "global_pairs": global.1,
             "anchors": book.1.len(), "routes":routes,
         }))?;
     append(dir, "playback", record, relay)
@@ -267,9 +285,12 @@ fn hotkey() -> bool {
 
 type Revision = Option<(SystemTime, u64)>;
 
-fn revision(dir: &Path) -> io::Result<(SystemTime, u64)> {
-    let m = fs::metadata(dir.join("current.json"))?;
-    Ok((m.modified()?, m.len()))
+fn revision(dir: &Path, file: &str) -> io::Result<Revision> {
+    match fs::metadata(dir.join(file)) {
+        Ok(m) => Ok(Some((m.modified()?, m.len()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 pub(super) fn preload(dir: std::path::PathBuf) -> io::Result<Arc<Bridge>> {
@@ -277,18 +298,38 @@ pub(super) fn preload(dir: std::path::PathBuf) -> io::Result<Arc<Bridge>> {
         dir.is_absolute() && victory_core::ensure_outside_repo(&dir).is_ok(),
         "invalid VICTORY_VOICE_DIR",
     )?;
-    let stamp = revision(&dir)?;
-    let book = load(&dir)?;
+    let stamp = revision(&dir, "current.json")?;
+    let global_stamp = revision(&dir, global::FILE).unwrap_or_default();
+    let book = if stamp.is_some() {
+        load(&dir)?
+    } else {
+        Book::default()
+    };
+    let index = if global_stamp.is_some() {
+        match global::Index::load(&dir) {
+            Ok(index) => index,
+            Err(error) if stamp.is_some() => {
+                tracing::warn!(%error, "rejected global voice index");
+                global::Index::default()
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        check(stamp.is_some(), "no voice catalogue or global index")?;
+        global::Index::default()
+    };
     check(
-        revision(&dir)? == stamp,
+        revision(&dir, "current.json")? == stamp,
         "voice catalogue changed during startup",
     )?;
     tracing::info!(
         lines = book.0.len(),
         anchors = book.1.len(),
+        global_lines = index.lines,
+        global_pairs = index.pairs,
         "Voice Studio ready"
     );
-    spawn(dir, book, Some(stamp))
+    spawn(dir, Edition { active: Arc::new(book), index }, stamp, global_stamp)
 }
 
 pub(super) fn start() -> Option<Arc<Bridge>> {
@@ -297,17 +338,22 @@ pub(super) fn start() -> Option<Arc<Bridge>> {
         tracing::warn!("VICTORY_VOICE_DIR must be absolute and outside the checkout");
         return None;
     }
-    spawn(dir, Book::default(), None)
+    spawn(dir, Edition::default(), None, None)
         .map_err(|error| {
             tracing::warn!(%error, "Voice Studio worker unavailable");
         })
         .ok()
 }
 
-fn spawn(dir: std::path::PathBuf, book: Book, stamp: Revision) -> io::Result<Arc<Bridge>> {
-    let (events, rx) = mpsc::sync_channel(64);
+fn spawn(
+    dir: std::path::PathBuf,
+    edition: Edition,
+    stamp: Revision,
+    global_stamp: Revision,
+) -> io::Result<Arc<Bridge>> {
+    let (events, rx) = mpsc::sync_channel(1024);
     let bridge = Arc::new(Bridge {
-        book: RwLock::new(Arc::new(book)),
+        book: RwLock::new(edition),
         events,
     });
     let worker = Arc::clone(&bridge);
@@ -319,16 +365,20 @@ fn spawn(dir: std::path::PathBuf, book: Book, stamp: Revision) -> io::Result<Arc
             let mut seq = 0u64;
             let mut held = false;
             let mut previous = stamp;
+            let mut last_global = global_stamp;
             let mut next = Instant::now();
             let mut retired = Vec::<Arc<Book>>::new();
             loop {
                 if Instant::now() >= next {
-                    let active = Arc::clone(&worker.book.read().unwrap_or_else(|e| e.into_inner()));
-                    if let Err(error) = report_to(&dir, &active, &mut relay) {
+                    let (active, counts) = {
+                        let edition = worker.book.read().unwrap_or_else(|e| e.into_inner());
+                        (Arc::clone(&edition.active), (edition.index.lines, edition.index.pairs))
+                    };
+                    if let Err(error) = report_to(&dir, &active, counts, &mut relay) {
                         tracing::warn!(%error, "cannot append voice playback");
                     }
                     retired.retain(|book| Arc::strong_count(book) > 1);
-                    let current = revision(&dir).ok();
+                    let current = revision(&dir, "current.json").unwrap_or(previous);
                     if current != previous && retired.len() < 2 {
                         let updated = if current.is_some() {
                             load(&dir)
@@ -341,13 +391,38 @@ fn spawn(dir: std::path::PathBuf, book: Book, stamp: Revision) -> io::Result<Arc
                                     lines = new.0.len(),
                                     "Voice Studio catalogue loaded"
                                 );
+                                let new = Arc::new(new);
                                 let mut lock =
                                     worker.book.write().unwrap_or_else(|e| e.into_inner());
-                                retired.push(std::mem::replace(&mut *lock, Arc::new(new)));
+                                let old = std::mem::replace(&mut lock.active, new);
+                                drop(lock);
+                                retired.push(old);
                             }
                             Err(error) => tracing::warn!(%error, "rejected Voice Studio catalogue"),
                         }
                         previous = current;
+                    }
+                    let current = revision(&dir, global::FILE).unwrap_or(last_global);
+                    if current != last_global {
+                        let updated = if current.is_some() {
+                            global::Index::load(&dir)
+                        } else {
+                            Ok(global::Index::default())
+                        };
+                        match updated {
+                            Ok(index) => {
+                                tracing::info!(
+                                    global_lines = index.lines, global_pairs = index.pairs,
+                                    "Voice Studio global index refreshed"
+                                );
+                                let mut lock = worker.book.write().unwrap_or_else(|e| e.into_inner());
+                                let old = std::mem::replace(&mut lock.index, index);
+                                drop(lock);
+                                drop(old);
+                            }
+                            Err(error) => tracing::warn!(%error, "rejected global voice index"),
+                        }
+                        last_global = current;
                     }
                     next = Instant::now() + Duration::from_millis(500);
                 }

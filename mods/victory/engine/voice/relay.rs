@@ -1,5 +1,5 @@
-//! One local connection per voice worker. A stalled or closed Studio never
-//! holds up the decoder, catalogue reloads or the durable journal.
+//! One local connection per voice worker. A stalled or closed Studio must
+//! never hold up the decoder, catalogue reloads or the durable journal.
 use std::{
     fs::File,
     io::{self, Read, Write},

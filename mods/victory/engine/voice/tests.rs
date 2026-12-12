@@ -3,6 +3,7 @@
 use super::*;
 use std::sync::mpsc;
 
+mod global_real;
 mod physical;
 
 #[test]
@@ -90,7 +91,7 @@ fn bridge(mut lines: Vec<Line>) -> (Bridge, mpsc::Receiver<Hit>) {
     let (events, rx) = mpsc::sync_channel(64);
     (
         Bridge {
-            book: RwLock::new(Arc::new(Book::new(lines))),
+            book: RwLock::new(Edition { active: Arc::new(Book::new(lines)), ..Edition::default() }),
             events,
         },
         rx,
@@ -156,7 +157,7 @@ fn publication_applies_only_to_next_line_and_preserves_tail() {
     let (b, rx) = bridge(vec![line(1, &[1, 2, 3], 8192)]);
     let mut c = Cursor::default();
     send(&mut c, &b, 1);
-    *b.book.write().unwrap() = Arc::new(Book::new(vec![line(1, &[1, 2, 3], -8192)]));
+    b.book.write().unwrap().active = Arc::new(Book::new(vec![line(1, &[1, 2, 3], -8192)]));
     assert_eq!(send(&mut c, &b, 2)[96..], [0.25; 24]);
     let tail = send(&mut c, &b, 3);
     assert_eq!(tail[..90], [0.25; 90]);
@@ -206,14 +207,15 @@ fn missing_log_only_tracks_unreplaced_playback_and_rotates() {
     assert_eq!(
         row,
         serde_json::json!({
-            "id": "a".repeat(24), "seq": 3, "at_ms": last["at_ms"], "pid": std::process::id()
+            "id": "a".repeat(24), "seq": 3, "at_ms": last["at_ms"], "pid": std::process::id(),
+            "session_ms": files::session_ms()
         })
     );
     files::event(dir, "last.json", hit, 4).unwrap();
     let two = fs::read_to_string(&path).unwrap();
     assert!(two.starts_with(&first));
     assert_eq!(two.lines().count(), 2);
-    // The final JSON line is padded with legal trailing whitespace to the exact cap.
+    // Pad the final JSON line with legal trailing whitespace to the exact cap.
     for seq in 5..=6 {
         let mut segment = fs::read(&path).unwrap();
         assert_eq!(segment.pop(), Some(b'\n'));
@@ -229,6 +231,11 @@ fn missing_log_only_tracks_unreplaced_playback_and_rotates() {
         let current: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(current["seq"], seq);
     }
+    let mut archived = fs::read_dir(dir.join("missing-archive")).unwrap();
+    let archive = archived.next().unwrap().unwrap().path();
+    assert!(archived.next().is_none());
+    assert_eq!(archive.metadata().unwrap().len(), files::MISSING_BYTES);
+    assert!(fs::read_to_string(archive).unwrap().starts_with(&first));
 }
 
 #[test]
@@ -364,7 +371,7 @@ fn preview_local_take() {
     let expected = wav.clone();
     let bridge = files::start().unwrap();
     for _ in 0..100 {
-        if !bridge.book.read().unwrap().0.is_empty() {
+        if !bridge.book.read().unwrap().active.0.is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -416,15 +423,15 @@ fn preview_local_take() {
     }
     fs::write(&current, r#"{"version":1,"entries":[]}"#).unwrap();
     for _ in 0..100 {
-        if bridge.book.read().unwrap().0.is_empty() {
+        if bridge.book.read().unwrap().active.0.is_empty() {
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("worker did not remove the previous edition");
 }
-/// Runs against the local cutscene exports and a published table. All
-/// channels are replayed, including music and narration, which never match.
+/// Run against the local cutscene exports and a published table. Replay all
+/// channels, including music and narration which must never match.
 #[test]
 #[ignore = "VICTORY_VOICE_DIR must contain the local opening edition"]
 fn replay_local_cutscene_channels() {
@@ -514,3 +521,5 @@ fn replay_local_cutscene_channels() {
     );
     assert!(expected.is_empty(), "Missing: {expected:?}");
 }
+
+mod detection;

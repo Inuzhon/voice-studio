@@ -20,6 +20,7 @@ use std::{
 };
 
 mod files;
+mod global;
 mod relay;
 #[cfg(test)]
 mod tests;
@@ -43,12 +44,18 @@ pub(super) fn connect() {
 }
 
 struct Bridge {
-    book: RwLock<Arc<Book>>,
+    book: RwLock<Edition>,
     events: SyncSender<Hit>,
 }
 
 #[derive(Default)]
-struct Book(Vec<Line>, HashMap<Packet, Point>);
+struct Edition {
+    active: Arc<Book>,
+    index: global::Index,
+}
+
+#[derive(Default)]
+struct Book(Vec<Line>, HashMap<Packet, Point>, global::LiveFilter);
 
 #[derive(Clone, Copy)]
 struct Point {
@@ -81,7 +88,8 @@ impl Book {
                 points.remove(packet);
             }
         }
-        Self(lines, points)
+        let filter = global::LiveFilter::new(&lines, points.keys());
+        Self(lines, points, filter)
     }
 }
 
@@ -120,6 +128,7 @@ pub(super) struct Cursor {
     index: usize,
     offset: usize,
     identified: bool,
+    detector: global::Detector,
 }
 
 impl Cursor {
@@ -166,18 +175,32 @@ impl Cursor {
         // A reused decoder need not be reset between two adjacent lines.
         if self.book.is_some() {
             if self.advance(bridge, packet, bytes.len(), pcm) {
+                if self.book.is_some() && !self.identified {
+                    // A shared prefix is not yet a match. Keep following
+                    // unregistered speech across these ambiguous packets.
+                    if let Ok(current) = bridge.book.try_read() {
+                        self.detector.observe(&current, bridge, packet, bytes.len());
+                    } else {
+                        self.detector = Default::default();
+                    }
+                }
                 return;
             }
-            self.reset();
+            *self = Self { detector: self.detector, ..Self::default() };
         }
-        let Ok(current) = bridge.book.try_read() else {
+        let Ok(edition) = bridge.book.try_read() else {
+            self.detector = Default::default();
             return;
         };
-        if current.0.is_empty() {
+        let current = &edition.active;
+        self.detector.observe(&edition, bridge, packet, bytes.len());
+        // Most packets belong to unrelated ambience. The bitmap covers
+        // every live start and every scene anchor and may only overmatch.
+        if !current.2.maybe(packet) {
             return;
         }
         // A page may start in the middle of a take, or follow a decoder
-        // reset. A new cursor is not aligned by a DTX token or repeated hash.
+        // reset. Never align a new cursor by a DTX token or repeated hash.
         if let Some(p) = current.1.get(&packet).filter(|_| bytes.len() >= 16) {
             self.candidates = p.line..p.line + 1;
             self.index = p.index;
@@ -185,10 +208,11 @@ impl Cursor {
         } else {
             self.candidates = 0..current.0.len();
         }
-        self.book = Some(Arc::clone(&current));
-        drop(current);
+        self.book = Some(Arc::clone(current));
+        drop(edition);
         if !self.advance(bridge, packet, bytes.len(), pcm) {
-            self.reset();
+            self.book = None;
+            self.candidates = 0..0;
         }
     }
 
@@ -217,6 +241,7 @@ impl Cursor {
             && size >= 16
             && self.offset > line.skip;
         if starting {
+            self.detector = Default::default();
             self.identified = true;
             let first = line.stats.starts.fetch_add(1, Relaxed) == 0;
             if !line.scene || first {
