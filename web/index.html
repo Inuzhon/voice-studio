@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="session" content="__SESSION__"><title>VIctory · Студия озвучки</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffbf55'/%3E%3Cpath stroke='%23151417' stroke-width='3' d='M6 13v6M11 8v16M16 4v24M21 10v12M26 14v4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/profiles.css"><link rel="stylesheet" href="/delivery.css"><link rel="stylesheet" href="/editor.css">
+<link rel="stylesheet" href="/team.css"><link rel="stylesheet" href="/live.css">
+<script defer src="/app.js"></script><script defer src="/profiles.js"></script><script defer src="/delivery.js"></script><script defer src="/editor.js"></script><script defer src="/team.js"></script><script defer src="/live.js"></script></head>
+<body>
+<header>
+<div class="brand"><div class="mark"><i></i><i></i><i></i><i></i><i></i></div><b>VIctory</b><span>Voice Studio</span></div>
+<div class="project"><span class="led"></span>Русская озвучка <span class="muted" id="approved"></span></div>
+<div class="tools"><button id="matchBtn" data-icon="wave">Сходство</button><button id="batch" data-icon="layers">Серия</button><button id="jobsBtn" data-icon="queue">Очередь <em id="running">0</em></button>
+<button id="teamBtn" data-icon="person">Команда</button>
+<button id="panelBtn" hidden title="Сравнить синтез для пяти голосов">100 реплик</button>
+<button id="buildBtn" class="primary" data-icon="box">Собрать пакет</button>
+<button id="prefsBtn" class="icon" title="Студия и файлы" data-icon="gear"></button></div>
+</header>
+<main>
+<aside id="library">
+<div class="libHead">
+<div class="heading"><h2>Реплики</h2><span class="mono" id="count"></span></div>
+<div class="search"><span data-icon="search"></span><input type="search" id="query" placeholder="Текст, сцена, персонаж…" autocomplete="off"><kbd>/</kbd></div>
+<div class="pair"><select id="filter" title="Статус">
+<option value="single">Со звуком</option><option value="star">Избранное</option><option value="takes">Есть дубли</option><option value="ready">Приняты</option><option value="todo">В работе</option><option value="ambiguous">Совпадения</option><option value="missing">Без звука</option><option value="all">Все строки</option></select>
+<select id="bank" title="Звуковой банк"><option value="">Все банки</option></select></div>
+</div>
+<nav id="rows"></nav>
+<div class="pager"><button class="icon" data-icon="left" id="prev" title="Предыдущая страница"></button><span id="page" class="mono"></span><button class="icon" data-icon="right" id="next" title="Следующая страница"></button></div>
+</aside>
+<section id="editor">
+<div class="clipTop">
+<div class="clipTitle"><div class="eyebrow" id="scene">ЗАГРУЗКА КАТАЛОГА</div><h1 id="lineTitle">Студия озвучки</h1></div>
+<button id="star" class="icon" data-icon="star" title="Избранное"></button>
+<button class="icon" id="context" data-icon="layers" title="Показать реплики из этого контейнера"></button>
+<button class="icon" id="details" data-icon="info" title="Сведения о реплике"></button>
+</div>
+<section class="deck">
+<div class="transport">
+<button id="play" class="round primary" data-icon="play" title="Воспроизвести или поставить на паузу (пробел)"></button>
+<button id="rewind" class="icon" data-icon="back" title="В начало"></button>
+<div class="clock mono"><b id="position">00:00.000</b> <span id="duration"></span></div>
+<div class="spacer"></div><select id="speed" title="Скорость прослушивания"><option value=".75">0,75×</option><option value="1" selected>1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option></select>
+<button id="loop" class="icon" title="Повтор" data-icon="loop"></button>
+</div>
+<div id="timeline">
+<div id="ruler"></div>
+<div class="track en" id="orig">
+<div class="trackLabel"><button class="tag" id="playA">A</button><b>Оригинал</b><span id="origDb"></span><button class="icon" id="downloadA" data-icon="download" title="Скачать оригинал"></button></div>
+<canvas id="waveA"></canvas><div class="hint" id="hintA"></div>
+</div>
+<div class="track ru" id="dub">
+<div class="trackLabel"><button class="tag" id="playB">B</button><b id="takeName">Дубль</b><span id="takeDb"></span><button class="icon" id="downloadB" data-icon="download" title="Скачать обработанный WAV"></button></div>
+<canvas id="waveB"></canvas><div class="hint" id="hintB">Добавь запись или создай дубль</div>
+</div>
+<div id="needle"></div>
+</div>
+<div class="deckFoot"><div><kbd>A</kbd> <kbd>B</kbd> Сравнить</div><span id="sync"></span><button id="cutBtn" data-icon="cut" disabled>Монтаж</button></div>
+</section>
+<div id="delivery"></div>
+<div class="scriptHead"><h2>Текст реплики</h2><span id="saved"></span></div>
+<div id="teamRow"><button id="conversation">Обсудить</button><span id="lastChange"></span><button hidden id="reloadLine">Обновить</button><button id="liveBtn" title="Отслеживание и подмена в игре" data-icon="wave">В игре</button></div>
+<div class="origText"><span class="badge">EN</span><div id="english"></div></div>
+<div class="ruText"><span class="badge">RU</span><textarea rows="3" id="text" placeholder="Текст для озвучки"></textarea></div>
+<div class="textFoot"><button id="restore" data-icon="undo">Из субтитров</button><span id="chars"></span></div>
+<div class="metadata"><label>Персонаж<input id="actor" placeholder="Имя персонажа"></label><label>Режиссёрская заметка<input id="notes" placeholder="Ударения, паузы, контекст…"></label></div>
+</section>
+<aside id="inspector">
+<section class="panel">
+<div class="heading"><h2>Запись дубля</h2><span class="pill" id="status">Локально</span></div>
+<label>Модель<select id="engine"><option>VoxCPM2</option><option>ZONOS3-Mini</option><option>Qwen3-TTS</option></select></label>
+<div id="warning"></div>
+<label>Подача<textarea id="style" rows="2" placeholder="Тембр, настроение, интонация…"></textarea></label>
+<div class="chips" id="chips"></div>
+<div class="voicePick"><label>Образец голоса<select id="reference"><option value="">Без образца</option><option value="original">Оригинал реплики</option></select></label>
+<button id="voices" data-icon="layers" class="icon" title="Библиотека голосов"></button>
+<button id="profilesBtn" data-icon="person" class="icon" title="Профили персонажей" aria-label="Профили персонажей"></button></div>
+<details id="settings"><summary><span data-icon="sliders"></span>Подгонка звука</summary>
+<label class="check"><input id="fit" type="checkbox" checked>Подогнать темп к оригиналу</label>
+<label class="check"><input id="normalize" type="checkbox" checked>Выровнять громкость</label>
+<label class="check"><input id="trim" type="checkbox">Убрать тишину по краям</label>
+<div class="pair"><label>Сдвиг, мс<input type="number" value="0" min="0" max="599999" id="offset"></label><label>Усиление, дБ<input type="number" value="0" min="-24" max="24" step="0.5" id="gain"></label></div>
+<button class="wide" id="redo" data-icon="undo">Пересобрать дубль</button>
+</details>
+<button class="primary wide" id="generate" data-icon="wave">Создать дубль</button>
+<button class="wide" id="import" data-icon="upload">Импорт WAV</button><input id="file" type="file" accept=".wav,audio/wav" hidden>
+</section>
+<section class="panel variants">
+<div class="heading"><h2>Дубли <em id="number">0</em></h2><button id="raw" class="icon" title="Скачать до обработки" data-icon="download"></button></div>
+<div id="takes"></div>
+<div id="takeInfo"></div>
+<button id="recognize" class="wide" hidden>Сверить слова · GigaAM v4</button>
+<button class="wide" id="accept" data-icon="check">Принять в пакет</button>
+</section>
+</aside>
+</main>
+<footer><span class="online"><span class="led"></span><span id="activity">Студия готова</span></span><span id="indexInfo"></span><span class="mono" id="space"></span></footer>
+<dialog id="modal"><div class="heading"><h2 id="modalTitle"></h2><button id="close" class="icon" data-icon="close" title="Закрыть"></button></div><div id="modalBody"></div></dialog>
+<div id="notice" role="status" hidden></div></body></html>

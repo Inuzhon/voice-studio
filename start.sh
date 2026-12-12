@@ -1,0 +1,73 @@
+#!/bin/sh
+# Git Bash or WSL with Windows interop. The Windows application owns the server.
+set -eu
+
+usage() {
+    cat <<'HELP'
+VIctory · Студия озвучки
+
+  sh start.sh [--team | --local] [--no-open] [аргументы студии]
+
+  --team      Командный режим (по умолчанию)
+  --local     Только на этом компьютере
+  --no-open   Не открывать браузер
+  --qwen-night   Сравнить две серии Qwen на CPU и выйти
+  --compare-qwen Пересчитать оценки Qwen и выйти
+  -h, --help  Показать справку без сборки и запуска
+
+Если программа отсутствует или устарела, понадобится Windows Cargo.
+В WSL скрипт работает из копии проекта на диске Windows.
+HELP
+}
+
+mode=team
+open=yes
+# Wrapper flags are consumed wherever they occur, every other argument is preserved.
+for arg do
+    shift
+    case "$arg" in
+        -h|--help) usage; exit 0 ;;
+        --local) mode=local ;;
+        --team) mode=team ;;
+        --no-open) open=no ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+
+CDPATH='' cd -P -- "$(dirname -- "$0")"
+exe=./target/release/voice-studio.exe
+build=no
+if [ ! -f "$exe" ] || [ ! -f ./target/release/voice-pack.exe ] || [ ! -f ./target/release/opus-index.exe ]; then
+    build=yes
+else
+    newer=$(find src web Cargo.toml Cargo.lock -newer "$exe" -print -quit)
+    if [ -n "$newer" ] || { [ -f build.rs ] && [ -n "$(find build.rs -newer "$exe" -print -quit)" ]; }; then
+        build=yes
+    fi
+fi
+
+if [ "$build" = yes ]; then
+    if ! command -v cargo.exe >/dev/null 2>&1; then
+        echo 'Сборка требует cargo.exe в PATH. В WSL нужен доступ к программам Windows.' >&2
+        exit 1
+    fi
+    cargo.exe build --release --locked --bin voice-studio --bin voice-pack --bin opus-index --target-dir target
+    if [ ! -f "$exe" ]; then
+        echo 'После сборки не найден target/release/voice-studio.exe. Стоит сверить целевую платформу Cargo.' >&2
+        exit 1
+    fi
+fi
+
+case "${1-}" in
+    --qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
+        exec "$exe" "$@" ;;
+esac
+if [ "$open" = no ]; then
+    set -- "$@" --no-open
+fi
+if [ "$mode" = team ]; then
+    set -- --team "$@"
+else
+    set -- --local "$@"
+fi
+exec "$exe" "$@"
