@@ -1,0 +1,22 @@
+#teamRow #liveBtn { margin-left:auto; color:var(--gold); gap:5px }
+#liveBtn svg { width:14px; height:14px }
+#liveBtn.hasMark::after { content:''; width:7px; height:7px; border-radius:50%; background:var(--mint) }
+#livePanel { margin-top:12px }
+#livePanel .liveRow, #livePanel .liveActions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px }
+#liveTotals { color:var(--mint); font-weight:600 }
+#liveRefresh { padding:5px 10px }
+#livePanel .liveEvents { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:14px 0 }
+#livePanel .liveEvents button { display:grid; text-align:left; justify-content:stretch; align-content:start; padding:14px; gap:6px; min-height:108px }
+#livePanel .liveEvents button:disabled { opacity:.78 }
+#livePanel .liveEvents button:not(:disabled):hover { border-color:var(--mint) }
+#livePanel .liveEvents span { color:var(--gold); font-size:12px }
+#livePanel b { overflow-wrap:anywhere; line-height:1.4 }
+#livePanel small { color:var(--dim); font-size:12px; font-weight:400 }
+#livePanel small.good { color:var(--mint) }
+#livePanel .note { line-height:1.45; margin:9px 0 12px }
+#liveControls { border:1px solid var(--edge); border-radius:10px; padding:14px }
+#liveControls:empty { display:none }
+#livePanel .liveActions button { flex:auto }
+#livePanel .liveActions { margin:12px 0 }
+#livePanel details p { overflow-wrap:anywhere }
+@media(max-width:520px){#livePanel .liveEvents{grid-template-columns:1fr}#livePanel .liveEvents button{min-height:0}}

@@ -1,0 +1,120 @@
+'use strict';
+(()=>{
+  const dialog=$('modal'), button=$('liveBtn');
+  let latest=null, seen='', requestId=0, polling=false, changing=false;
+  const visible=()=>dialog.open&&modalMode==='live';
+  const markedKey=v=>v?.marked?[v.marked.seq,v.marked.at_ms,v.marked.id].join('/'):'';
+  function displayEvent(target,event){
+    const el=$(target);
+    el.disabled=!event||event.label===null;
+    el.dataset.line=event?.label!=null?event.id:'';
+    const label=el.querySelector('b'), detail=el.querySelector('small');
+    if(!event){
+      label.textContent=target==='liveMarked'?'Пока нет отметки':'Ещё не слышали реплик';
+      detail.textContent=target==='liveMarked'?'В игре нажми Ctrl + Alt + V':'Запусти сцену с отслеживаемой репликой';
+      return;
+    }
+    label.textContent=event.label||event.id;
+    const time=new Date(event.at_ms).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    detail.textContent=time+' · '+(event.replaced?'подмена':'оригинал')+(event.label===null?' · нет в каталоге':'');
+  }
+  function events(v){
+    latest=v;
+    const key=markedKey(v);
+    if(visible()){
+      seen=key;
+      displayEvent('liveMarked',v.marked);
+      displayEvent('liveLast',v.last);
+      $('liveWarning').hidden=!v.eventError;
+    }
+    button.classList.toggle('hasMark',Boolean(key&&seen!==key));
+    button.title=key&&seen!==key?'Новая отметка из игры':'Отслеживание и подмена в игре';
+  }
+  async function pollEvents(){
+    if(!row||!token||!info||polling||document.hidden||changing||modalMode==='closed')return;
+    const key=requestId;
+    polling=true;
+    try{
+      const state=await api('liveStatus');
+      if(key===requestId)events(state);
+    }catch{
+      if(visible())$('liveWarning').hidden=false;
+    }finally{polling=false}
+  }
+  setInterval(pollEvents,2500);
+  const controls=(state,id)=>{
+    const owner=info.team.me.role==='owner';
+    const approved=state.selected&&state.selected===take?.id&&id===row.id;
+    const canTrack=row.status==='single';
+    const status=state.active?'Дубль опубликован':state.watching?'Отслеживается · оригинал':'Вне отслеживания';
+    const hint=!canTrack?'Для этой строки нет однозначного звука.':!owner?'Публиковать дубли и менять отслеживание может владелец.':approved?'Будет опубликован выбранный и принятый дубль.':state.selected?'Для публикации выбери принятый дубль в списке.':'Выбери дубль и нажми «Принять в пакет».';
+    $('liveTotals').textContent=num(state.tracked)+' отслеживается  ·  '+num(state.published)+' с подменой';
+    const panel=$('liveControls');
+    panel.dataset.revision=state.revision;
+    panel.dataset.id=id;
+    panel.innerHTML='<div class="liveRow"><b>'+esc(row.label||row.wave)+'</b><small class="'+(state.active?'good':'')+'">'+status+'</small></div>'+
+      '<p class="note">'+hint+'</p>'+
+      (owner?'<div class="liveActions">'+
+        (!state.watching&&canTrack?'<button data-action="watch">Отслеживать реплику</button>':'')+
+        (state.active?'<button data-action="remove">Вернуть оригинал</button>':'')+
+        '<button class="primary" data-action="publish" data-take="'+esc(state.selected||'')+'" '+(canTrack&&approved?'':'disabled')+'>'+(state.active?'Обновить дубль':'Включить дубль')+'</button></div>'+
+        '<p class="note">'+(!state.indexed&&!state.watching&&canTrack?'Первое добавление построит индекс Opus. ':'')+'Изменения вступят в силу при следующем воспроизведении. Выбор для пакета остаётся отдельным.</p>'+
+        '<button class="wide" data-action="collect">Добавить все готовые индексы</button>'+
+        '<p class="note">Новые реплики добавятся без подмены. Опубликованные дубли сохранятся.</p>':'');
+    panel.querySelectorAll('button').forEach(el=>{el.disabled=changing||el.disabled});
+  };
+  async function refresh(){
+    if(!visible()||!row)return;
+    const id=row.id,key=++requestId;
+    const state=await api('liveStatus',{id});
+    if(!visible()||key!==requestId||id!==row.id)return;
+    controls(state,id);
+    events(state);
+  }
+  button.onclick=async()=>{
+    if(!row||!info)return;
+    modal('live','Реплики в игре',
+      '<div id="livePanel"><div class="liveRow"><span id="liveTotals">Проверяю таблицу…</span><button id="liveRefresh">Обновить</button></div>'+
+      '<p class="note">Отслеживание показывает, какая реплика прозвучала. Подмена воспроизводит утверждённый русский дубль вместо оригинала.</p>'+
+      '<div class="liveEvents"><button id="liveMarked" disabled><span>Отметка · Ctrl + Alt + V</span><b>—</b><small></small></button>'+
+      '<button id="liveLast" disabled><span>Последняя реплика</span><b>—</b><small></small></button></div>'+
+      '<p hidden class="warn" id="liveWarning">Не удалось прочитать событие из игры. Повторяю запрос.</p>'+
+      '<h3>Текущая реплика</h3><div id="liveControls"></div>'+
+      '<details><summary>Как подключить VIctory</summary><p>Открой Play-Voice.cmd в папке студии. Для своего способа запуска укажи в VICTORY_VOICE_DIR полный путь к каталогу live. Перезапуск после каждой публикации не нужен.</p>'+
+      (info.root?'<code>VICTORY_VOICE_DIR='+esc(info.root+'\\live')+'</code>':'')+
+      '<p>Нажми Ctrl + Alt + V в игре, затем выбери отметку здесь. Студия сохранит черновик и откроет нужную реплику. Время события показывает, когда оно произошло, даже если игра уже закрыта.</p></details></div>');
+    if(latest)events(latest);
+    $('liveRefresh').onclick=refresh;
+    $('livePanel').onclick=async e=>{
+      const target=e.target.closest('button');
+      if(!target||target.disabled)return;
+      if(target.dataset.line){
+        const id=target.dataset.line;
+        await save();
+        if(!visible()||dirty||entry?.conflict)return;
+        dialog.close();
+        await select(id);
+        return;
+      }
+      if(!target.dataset.action||changing)return;
+      const {id,revision}=$('liveControls').dataset, action=target.dataset.action;
+      const chosen=target.dataset.take;
+      if(id!==row.id||action==='publish'&&chosen!==take?.id){await refresh();return}
+      changing=true;
+      ++requestId;
+      $('liveControls').querySelectorAll('button').forEach(el=>el.disabled=true);
+      target.textContent=action==='collect'?'Собираю индексы…':'Обновляю подмену…';
+      try{
+        const state=await api('live',{action,id,revision,take:chosen});
+        changing=false;
+        if(visible()&&row.id===id){controls(state,id);events(state)}
+        notice(({watch:'Реплика отслеживается',collect:'Готовые индексы добавлены',publish:'Дубль опубликован для игры',remove:'Оригинал восстановлен'})[action]);
+      }catch(err){
+        changing=false;
+        notice(err.message,true);
+        await refresh();
+      }
+    };
+    await refresh();
+  };
+})();
