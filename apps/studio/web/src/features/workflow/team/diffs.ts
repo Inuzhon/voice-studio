@@ -22,6 +22,7 @@ export const labels: Record<string, string> = {
   compareImport: 'Из сравнения',
   trashTake: 'Дубль в корзине',
   restoreTake: 'Дубль восстановлен',
+  hide: 'Скрытие реплики',
 }
 
 const fields: Record<keyof Draft, string> = {

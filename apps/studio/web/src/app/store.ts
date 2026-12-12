@@ -73,6 +73,18 @@ export const useStudio = create<Studio>((set, get) => {
         !loading && search({}, offset),
       ])
     },
+    async hide(hidden) {
+      const id = get().row?.id
+      if (!id) return
+      await get().save()
+      await api<boolean>('hide', { id, hidden })
+      await get().reload()
+      const { filters, offset } = get()
+      // A hidden line leaves the current list; the next one takes its place.
+      if (hidden && filters.filter !== 'hidden' && !get().loading)
+        await get().search({}, offset, id, 'first')
+      notice(hidden ? 'Реплика скрыта из каталога' : 'Реплика снова в каталоге')
+    },
     async poll() {
       if (polling) return
       polling = true

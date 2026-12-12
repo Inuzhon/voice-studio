@@ -11,6 +11,7 @@ import {
   X,
   Clapperboard,
   Gamepad2,
+  EyeOff,
 } from 'lucide-react'
 import { useStudio, report } from '@/app/store'
 import { clean, defaults } from './query'
@@ -28,6 +29,7 @@ const filters = {
   ambiguous: 'Совпадения',
   missing: 'Без звука',
   all: 'Все строки',
+  hidden: 'Скрытые',
   trash: 'Удалённые дубли',
 }
 const number = (n: number) => n.toLocaleString('ru-RU')
@@ -283,7 +285,7 @@ const LibraryRow = memo(function LibraryRow({
   pending: boolean
   onSelect: () => void
 }) {
-  const { row, draft, ready, published, takes, best } = item
+  const { row, draft, ready, published, takes, best, hidden } = item
   const select = useStudio((s) => s.select)
   const place = row.story
   return (
@@ -304,6 +306,7 @@ const LibraryRow = memo(function LibraryRow({
               : row.wave)}
         </span>
         {draft?.star && <Star size={12} fill="currentColor" className="warn" />}
+        {hidden && <EyeOff size={13} aria-label="Скрыта" />}
         {published && <Gamepad2 className="good" size={14} aria-label="В игре" />}
         {ready ? (
           <Check className="good" size={14} aria-label="Принят" />

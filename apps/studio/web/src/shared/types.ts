@@ -126,6 +126,7 @@ export interface Entry {
   revision: string
   conflict?: boolean
   published?: string | null
+  hidden?: boolean
 }
 export interface ListItem {
   row: Line
@@ -134,6 +135,7 @@ export interface ListItem {
   takes: number
   best: number | null
   published?: boolean
+  hidden?: boolean
 }
 export interface Job {
   winner: string | null

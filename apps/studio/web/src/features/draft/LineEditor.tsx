@@ -9,6 +9,8 @@ import {
   RefreshCw,
   Check,
   UserRound,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import { report, useStudio } from '@/app/store'
 import { clean, defaults } from '@/features/catalog/query'
@@ -23,6 +25,7 @@ export function ClipTitle() {
   const info = useStudio((s) => s.info)
   const setDialog = useStudio((s) => s.setDialog)
   const entry = useStudio((s) => s.entry)
+  const hide = useStudio((s) => s.hide)
   const [details, setDetails] = useState(false)
   if (!row) return null
   const s = row.story
@@ -60,6 +63,16 @@ export function ClipTitle() {
           }
         >
           <Layers size={16} />
+        </button>
+        <button
+          className="icon"
+          aria-label={entry?.hidden ? 'Вернуть реплику в каталог' : 'Скрыть реплику из каталога'}
+          title={entry?.hidden ? 'Вернуть реплику в каталог' : 'Скрыть реплику из каталога'}
+          aria-pressed={!!entry?.hidden}
+          disabled={info?.team.me.role === 'reviewer' || entry?.conflict}
+          onClick={() => hide(!entry?.hidden).catch(report)}
+        >
+          {entry?.hidden ? <Eye size={16} /> : <EyeOff size={16} />}
         </button>
         <button
           className="icon"
