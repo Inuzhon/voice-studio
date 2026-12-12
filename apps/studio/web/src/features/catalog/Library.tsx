@@ -66,6 +66,7 @@ export function Library({ onSelect }: { onSelect: () => void }) {
     list.current?.scrollTo(0, 0)
   }, [
     f.bank,
+    f.police,
     f.chapter,
     f.direct,
     f.filter,
@@ -170,6 +171,18 @@ export function Library({ onSelect }: { onSelect: () => void }) {
               ))}
           </select>
         </div>
+        <select
+          aria-label="Полицейские переговоры"
+          value={f.police}
+          onChange={(e) => change({ police: e.target.value })}
+        >
+          <option value="">Все реплики · без фильтра полиции</option>
+          <option value="all">Полиция · все подборки</option>
+          <option value="radio">Полиция · радио и диспетчер</option>
+          <option value="patrol">Полиция · разговоры патрулей</option>
+          <option value="command">Полиция · команды и задержания</option>
+          <option value="review">Полиция · проверить говорящего</option>
+        </select>
         <select
           aria-label="Миссия"
           disabled={!groups.length}

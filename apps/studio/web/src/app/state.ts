@@ -1,5 +1,6 @@
 import type { Change, Draft, Entry, Info, Job, Line, ListItem, Settings, Take } from '@/shared/types'
 export interface Filters {
+  police: string
   voice: string
   voiceKind: string
   undubbed: boolean

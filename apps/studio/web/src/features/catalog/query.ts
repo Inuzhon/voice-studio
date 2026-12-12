@@ -7,6 +7,7 @@ export const clean = (text: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 export const defaults: Filters = {
+  police: '',
   voice: '',
   voiceKind: '',
   undubbed: false,
