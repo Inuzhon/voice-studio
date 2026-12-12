@@ -40,6 +40,20 @@ jobs:
           rustup default stable
           if ($LASTEXITCODE) { exit 1 }
           choco install ffmpeg --yes --no-progress
+      - name: Check and build React studio
+        working-directory: web
+        run: |
+          npm ci --no-fund --no-audit
+          if ($LASTEXITCODE) { exit 1 }
+          npm run format:check
+          if ($LASTEXITCODE) { exit 1 }
+          npm test
+          if ($LASTEXITCODE) { exit 1 }
+          npm run build
+          if ($LASTEXITCODE) { exit 1 }
+          npm exec -- playwright install --only-shell chromium
+          if ($LASTEXITCODE) { exit 1 }
+          npm run test:e2e
       - name: Format and lint
         run: |
           cargo fmt --check
@@ -55,13 +69,6 @@ jobs:
             cargo test --locked --manifest-path "$crate/Cargo.toml"
             if ($LASTEXITCODE) { exit 1 }
           }
-      - name: Browser code
-        run: |
-          foreach ($file in Get-ChildItem web/*.js) {
-            node --check $file.FullName
-            if ($LASTEXITCODE) { exit 1 }
-          }
-          node --test
       - name: Build, unpack and check the Windows package
         run: dotnet run --file scripts/Release.cs --
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
