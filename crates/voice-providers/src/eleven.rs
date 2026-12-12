@@ -20,6 +20,38 @@ fn fetch_voices() -> Result<Value> {
     response(request("v2/voices?page_size=100")?)
 }
 
+fn verified_clone(data: &Value, id: &str) -> bool {
+    let check = &data["voice_verification"];
+    data["voice_id"] == id
+        && data["category"] == "cloned"
+        && check["is_verified"] == true
+        && check["requires_verification"] == false
+}
+
+/// Recheck a pending clone without changing the creation receipt or sending audio.
+fn check_clone(id: &str) -> Result<()> {
+    let data = response(request(&format!("v1/voices/{id}"))?)?;
+    let status = &data["voice_verification"];
+    ensure!(
+        verified_clone(&data, id),
+        "ElevenLabs пока не подтвердил верификацию голоса (is_verified={:?}, requires_verification={:?})",
+        status["is_verified"].as_bool(),
+        status["requires_verification"].as_bool()
+    );
+    Ok(())
+}
+
+/// A pending receipt is usable only after explicit verification by ElevenLabs.
+pub fn check_receipt(voice: &Value) -> Result<()> {
+    let id = arg(voice, "id")?;
+    ensure!(simple(id), "Неверный ID голоса");
+    match voice["verification"].as_bool() {
+        Some(false) => Ok(()),
+        Some(true) => check_clone(id),
+        None => anyhow::bail!("В квитанции отсутствует статус проверки голоса"),
+    }
+}
+
 /// Compact provider-side voice menu. No signed preview URLs leave the library.
 pub fn voices() -> Result<Value> {
     let info = fetch_voices()?;
@@ -227,6 +259,19 @@ pub fn create_voice(root: &Path, v: &Value, file: Option<&[u8]>) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pending_clone_requires_matching_positive_status() {
+        let mut data = json!({"voice_id":"sample","category":"cloned"});
+        assert!(!verified_clone(&data, "sample"));
+        data["voice_verification"] = json!({"is_verified":true,"requires_verification":false});
+        assert!(verified_clone(&data, "sample"));
+        assert!(!verified_clone(&data, "other"));
+        data["voice_verification"]["requires_verification"] = json!(true);
+        assert!(!verified_clone(&data, "sample"));
+        data["voice_verification"] = json!({"is_verified":false,"requires_verification":false});
+        assert!(!verified_clone(&data, "sample"));
+        assert!(check_receipt(&json!({"id":"sample"})).is_err());
+    }
     #[test]
     fn wav_validation() -> Result<()> {
         let dir = tempfile::tempdir()?;

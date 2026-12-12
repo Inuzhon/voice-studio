@@ -17,12 +17,18 @@ struct Trial {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.len() == 2 && args[1] == "--status" {
+        let voice: serde_json::Value = serde_json::from_slice(&fs::read(&args[0])?)?;
+        voice_providers::eleven::check_receipt(&voice)?;
+        println!("Проверка квитанции пройдена");
+        return Ok(());
+    }
     ensure!(
         args.len() == 4 && (args[3] == "--dry-run" || args[3] == "--render"),
-        "audition <voice.json> <plan.json> <folder> --dry-run|--render"
+        "audition <voice.json> --status | <voice.json> <plan.json> <folder> --dry-run|--render"
     );
     let voice: serde_json::Value = serde_json::from_slice(&fs::read(&args[0])?)?;
-    ensure!(voice["verification"] == false, "Проверь статус голоса");
+    voice_providers::eleven::check_receipt(&voice)?;
     let id = voice["id"].as_str().context("Нет ID голоса")?;
     let plan: Vec<Trial> = serde_json::from_slice(&fs::read(&args[1])?)?;
     ensure!((1..=32).contains(&plan.len()));

@@ -382,19 +382,24 @@ pub(crate) fn run(st: &Studio) -> Result<()> {
     let account = cloud::actors::api(st, &owner, &json!({"action":"list"}), None)?;
     let voices = account["voices"].as_array().context("Нет списка")?;
     let mut jobs = vec![];
+    let mut checked = std::collections::HashMap::<String, String>::new();
     for c in pending {
         let role = c.role.as_str();
-        let voice = if matches!(role, "lucia" | "jason" | "cal" | "donnie") {
+        let voice = if let Some(key) = checked.get(role) {
+            key.clone()
+        } else if matches!(role, "lucia" | "jason" | "cal" | "donnie" | "brian") {
             let r: Value = serde_json::from_slice(&fs::read(
                 st.config.root.join(format!("lead-cast/{role}-eleven.json")),
             )?)?;
             let key = crate::arg(&r, "id")?;
+            voice_providers::eleven::check_receipt(&r)
+                .with_context(|| format!("Проверь голос для роли {role}"))?;
             ensure!(
-                r["verification"] == false
-                    && voices
-                        .iter()
-                        .any(|v| v["category"] == "cloned" && v["id"] == key)
+                voices
+                    .iter()
+                    .any(|v| v["category"] == "cloned" && v["id"] == key)
             );
+            checked.insert(role.to_owned(), key.to_owned());
             key.to_owned()
         } else {
             let v = voices
