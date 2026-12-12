@@ -30,12 +30,19 @@ impl Request {
         config
     }
     pub fn send(self) -> Result<Vec<u8>> {
-        self.transfer(None)
+        Ok(self.transfer(None, false)?.0)
+    }
+    pub fn metered(self) -> Result<(Vec<u8>, Option<u32>)> {
+        self.transfer(None, true)
     }
     pub fn upload_sample(self, dir: &std::path::Path, name: &str) -> Result<Vec<u8>> {
-        self.transfer(Some((dir, name)))
+        Ok(self.transfer(Some((dir, name)), false)?.0)
     }
-    fn transfer(self, sample: Option<(&std::path::Path, &str)>) -> Result<Vec<u8>> {
+    fn transfer(
+        self,
+        sample: Option<(&std::path::Path, &str)>,
+        metered: bool,
+    ) -> Result<(Vec<u8>, Option<u32>)> {
         let preview = self.headers.is_empty()
             && self.body.is_none()
             && sample.is_none()
@@ -100,7 +107,11 @@ impl Request {
                 "--max-filesize",
                 "16777216",
                 "--write-out",
-                "%{http_code}",
+                if metered {
+                    "%{http_code}\n%header{character-cost}"
+                } else {
+                    "%{http_code}"
+                },
                 "--config",
                 "-",
             ])
@@ -119,17 +130,30 @@ impl Request {
             .stdout
             .take()
             .context("Нет ответа HTTPS")?
-            .take((MAX + 4) as u64)
+            .take((MAX + 64) as u64)
             .read_to_end(&mut out);
         let status = child.wait()?;
         sent?;
         received?;
+        let cost = if metered {
+            let pos = out
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .context("Нет метаданных TTS")?;
+            let cost = std::str::from_utf8(&out[pos + 1..])
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok());
+            out.truncate(pos);
+            cost
+        } else {
+            None
+        };
         ensure!(out.len() <= MAX + 3, "Ответ превышает 16 МиБ");
         ensure!(
             status.success(),
             "Не удалось завершить HTTPS-запрос. Перед повтором проверь списания у провайдера."
         );
-        unpack(out)
+        Ok((unpack(out)?, cost))
     }
 }
 fn quote(s: &str) -> String {
@@ -145,6 +169,31 @@ fn quote(s: &str) -> String {
 fn unpack(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
     ensure!(bytes.len() >= 3, "Пустой ответ провайдера");
     let status = bytes.split_off(bytes.len() - 3);
+    if matches!(status.as_slice(), b"401" | b"403" | b"400" | b"422")
+        && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+    {
+        let detail = &v["detail"];
+        match detail["status"].as_str() {
+            Some("missing_permissions") => {
+                let message = detail["message"].as_str().unwrap_or("");
+                let permission = [
+                    "voices_write",
+                    "voices_read",
+                    "text_to_speech",
+                    "user_read",
+                    "voice_generation",
+                ]
+                .into_iter()
+                .find(|p| message.contains(p))
+                .unwrap_or("нужное право");
+                bail!("Включи {permission} для ключа ElevenLabs (missing_permissions)")
+            }
+            Some("invalid_api_key") => bail!("Недействительный ключ ElevenLabs"),
+            Some("quota_exceeded") => bail!("Недостаточно кредитов ElevenLabs"),
+            Some("voice_verification_required") => bail!("ElevenLabs требует подтверждения голоса"),
+            _ => {}
+        }
+    }
     match status.as_slice() {
         b"200" | b"201" => Ok(bytes),
         b"401" | b"403" => bail!("Провайдер отказал в доступе. Проверь ключ, регион и права."),
@@ -168,4 +217,35 @@ fn no_error_body_or_redirect() {
     }
     assert_eq!(unpack(b"audio200".to_vec()).unwrap(), b"audio");
     assert_eq!(quote("a\"\\\nb"), "\"a\\\"\\\\\\nb\"");
+}
+#[cfg(test)]
+mod metering_tests {
+    use super::*;
+    #[test]
+    fn permission_errors_do_not_echo_the_response() {
+        let error = unpack(
+            br#"{"detail":{"status":"missing_permissions","message":"secret voices_write"}}403"#
+                .to_vec(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("voices_write") && !error.contains("secret"));
+    }
+    #[test]
+    #[ignore = "System curl and loopback only"]
+    fn cost_header_separate_from_binary() -> Result<()> {
+        use tiny_http::{Response, Server};
+        let server = Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("{e}"))?;
+        let req = Request::get(&format!("http://{}/sample", server.server_addr()));
+        let t = std::thread::spawn(move || req.metered());
+        let client = server
+            .recv_timeout(std::time::Duration::from_secs(8))?
+            .context("Нет запроса")?;
+        client.respond(
+            Response::from_data([0, 10, 9, 255].to_vec())
+                .with_header(tiny_http::Header::from_bytes("character-cost", "17").unwrap()),
+        )?;
+        assert_eq!(t.join().unwrap()?, (vec![0, 10, 9, 255], Some(17)));
+        Ok(())
+    }
 }

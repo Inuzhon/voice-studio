@@ -256,13 +256,22 @@ impl Order {
         )
     }
     pub fn render(&self, text: &str, out: &Path) -> Result<()> {
+        self.render_inner(text, out, false).map(|_| ())
+    }
+    pub fn render_inner(&self, text: &str, out: &Path, metered: bool) -> Result<Option<u32>> {
         let key = vault::read(&self.provider)?;
         ensure!(
             blake3::hash(key.as_bytes()) == self.fingerprint,
             "Ключ изменён. Подтверди отправку заново."
         );
         let req = build(&self.provider, &self.options, text, &key)?;
-        decode(&req.send()?, &self.options.format, out)
+        let (data, cost) = if metered {
+            req.metered()?
+        } else {
+            (req.send()?, None)
+        };
+        decode(&data, &self.options.format, out)?;
+        Ok(cost)
     }
 }
 fn decode(bytes: &[u8], kind: &str, out: &Path) -> Result<()> {
