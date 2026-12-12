@@ -1,4 +1,5 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
+pub(crate) mod opening;
 pub(crate) mod pilot;
 use crate::{arg, catalog::Entry, studio::Studio, team::Author};
 use anyhow::{Context, Result, bail, ensure};
@@ -446,7 +447,104 @@ fn event(st: &Studio, path: &Path) -> Result<Value> {
     let label = st.catalog.get(&data.id).ok().map(|row| &row.label);
     let mut value = json!(data);
     value["label"] = json!(label);
+    if label.is_none()
+        && let Ok(raw) = bounded(&st.config.root.join("opening/active.json"), 16 << 20)
+        && let Ok(scenes) = serde_json::from_slice::<Vec<SceneLine>>(&raw)
+        && let Some(scene) = scenes.iter().find(|line| line.id == data.id)
+    {
+        value["scene"] = json!(scene.label);
+        value["text"] = json!(scene.text);
+    }
     Ok(value)
+}
+
+#[derive(Deserialize)]
+struct Miss {
+    id: String,
+    pid: u32,
+    seq: u64,
+    at_ms: u64,
+}
+
+#[derive(Deserialize)]
+struct SceneLine {
+    id: String,
+    label: String,
+    text: String,
+}
+
+// The bounded journal is read only when the panel requests it. A rollover may
+// expose the same event twice. Its sequence is local to one game process.
+fn missing(st: &Studio, dir: &Path) -> Result<Value> {
+    let mut seen = HashSet::new();
+    let mut rows = BTreeMap::<String, (u64, usize)>::new();
+    let mut skipped = 0usize;
+    for name in ["missing.1.jsonl", "missing.jsonl"] {
+        let path = dir.join(name);
+        if !path.try_exists()? {
+            continue;
+        }
+        let bytes = bounded(&path, 2 << 20)?;
+        for line in bytes.split(|&b| b == b'\n').filter(|s| !s.is_empty()) {
+            let Ok(hit) = serde_json::from_slice::<Miss>(line) else {
+                skipped += 1;
+                continue;
+            };
+            if !hex(&hit.id, 24) || hit.at_ms > 8_640_000_000_000_000 {
+                skipped += 1;
+                continue;
+            }
+            if seen.insert((hit.pid, hit.seq, hit.at_ms)) {
+                let (last, count) = rows.entry(hit.id).or_default();
+                *last = (*last).max(hit.at_ms);
+                *count += 1;
+            }
+        }
+    }
+    let unique = rows.len();
+    let mut recent = rows.into_iter().collect::<Vec<_>>();
+    recent.sort_by_key(|(_, (last, _))| std::cmp::Reverse(*last));
+    recent.truncate(100);
+    let mut scenes = BTreeMap::new();
+    let mut scene_error = false;
+    let path = st.config.root.join("opening/active.json");
+    if recent
+        .iter()
+        .any(|(id, _)| !st.catalog.lookup.contains_key(id))
+        && path.is_file()
+    {
+        match bounded(&path, 16 << 20)
+            .and_then(|data| Ok(serde_json::from_slice::<Vec<SceneLine>>(&data)?))
+        {
+            Ok(lines) => {
+                for line in lines {
+                    scenes.insert(line.id, (line.label, line.text));
+                }
+            }
+            Err(_) => scene_error = true,
+        }
+    }
+    let markup = regex::Regex::new(r"~[^~]*~")?;
+    let mut items = Vec::new();
+    for (id, (last, count)) in recent {
+        let (source, label, text) = if let Ok(row) = st.catalog.get(&id) {
+            ("catalog", &row.label, &row.ru)
+        } else if let Some((label, text)) = scenes.get(&id) {
+            ("opening", label, text)
+        } else {
+            items.push(json!({"id":id,"source":"unknown","at_ms":last,"count":count}));
+            continue;
+        };
+        let text = markup
+            .replace_all(text, " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        items.push(json!({"id":id,"label":label,"text":text,"source":source,
+            "at_ms":last,"count":count}));
+    }
+    Ok(json!({"items":items,"total":seen.len(),"unique":unique,
+        "skipped":skipped,"sceneError":scene_error}))
 }
 
 pub fn api(st: &Studio, author: &Author, v: &Value) -> Result<Value> {
@@ -463,6 +561,9 @@ pub fn api(st: &Studio, author: &Author, v: &Value) -> Result<Value> {
     let marked = event(st, &dir.join("marked.json"));
     let mut value =
         json!({"eventError":last.is_err()||marked.is_err(),"last":last.ok(),"marked":marked.ok()});
+    if v["op"] == "liveStatus" && v["missing"] == true {
+        value["missing"] = missing(st, &dir)?;
+    }
     if let Some(id) = v["id"].as_str() {
         let (table, revision) = Table::load(&dir)?;
         let current = table.entries.iter().find(|r| r.id == id);
@@ -552,10 +653,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn owner_tracks_publishes_and_restores_without_overwriting_sources() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
+    fn test_studio(root: &Path) -> Result<std::sync::Arc<Studio>> {
         let tsv = root.join("voices.tsv");
         fs::write(
             &tsv,
@@ -565,7 +663,7 @@ mod tests {
                 "single\tTEST_02\t00000002\tTEST_B\tB\tТест два\tTest two\taudio.rpf\tbank\tb.awc\t0x0000000000000001/0x0000000000000003\t1\tOpus-mono\t960\n"
             ),
         )?;
-        let st = Studio::new(Config {
+        Studio::new(Config {
             root: root.to_owned(),
             index: tsv,
             tools: Tools {
@@ -573,7 +671,85 @@ mod tests {
                 game: root.join("no-game"),
                 victory: root.join("absent.exe"),
             },
-        })?;
+        })
+    }
+
+    #[test]
+    fn journal_groups_rotated_segments_and_resolves_cutscenes_without_cards() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let st = test_studio(root)?;
+        let reviewer = Author {
+            id: "member".into(),
+            name: "Гость".into(),
+            role: "reviewer".into(),
+        };
+        let query = json!({"op":"liveStatus","missing":true});
+        reviewer.allow(&query)?;
+        assert_eq!(api(&st, &reviewer, &query)?["missing"]["items"], json!([]));
+        let dir = root.join("live");
+        let id = &st.catalog.rows[0].id;
+        let scene = "1".repeat(24);
+        let absent = "2".repeat(24);
+        let hit = |id: &str, pid: u32, seq: u64, at_ms: u64| {
+            json!({"id":id,"pid":pid,"seq":seq,"at_ms":at_ms}).to_string()
+        };
+        let one = hit(id, 1, 1, 100);
+        let two = hit(&scene, 1, 2, 200);
+        atomic(
+            &dir.join("missing.1.jsonl"),
+            format!("{one}\n{two}\n").as_bytes(),
+            false,
+        )?;
+        atomic(
+            &dir.join("missing.jsonl"),
+            format!(
+                "{two}\n{}\n{}\n{}\n{{",
+                hit(id, 2, 1, 100),
+                hit(id, 2, 2, 300),
+                hit(&absent, 3, 1, 50)
+            )
+            .as_bytes(),
+            false,
+        )?;
+        let active = root.join("opening/active.json");
+        atomic(
+            &active,
+            &serde_json::to_vec(&json!([
+                {"id":scene,"text":"~b~Привет!~s~","label":"Начало"},
+                {"id":id,"text":"Подмена","label":"Другая строка"}
+            ]))?,
+            false,
+        )?;
+        let plain = api(&st, &reviewer, &json!({"op":"liveStatus"}))?;
+        assert!(plain.get("missing").is_none());
+        let result = api(&st, &reviewer, &query)?;
+        let log = &result["missing"];
+        assert_eq!(log["total"], 5);
+        assert_eq!(log["skipped"], 1);
+        assert_eq!(log["unique"], 3);
+        assert_eq!(
+            log["items"][0],
+            json!({"id":id,"at_ms":300,"count":3,"text":"Тест","source":"catalog","label":"TEST_A"})
+        );
+        assert_eq!(
+            log["items"][1],
+            json!({"id":scene,"at_ms":200,"count":1,"text":"Привет!","source":"opening","label":"Начало"})
+        );
+        assert_eq!(log["items"][2]["source"], "unknown");
+        atomic(&active, b"[", true)?;
+        let degraded = api(&st, &reviewer, &query)?;
+        assert_eq!(degraded["missing"]["sceneError"], true);
+        assert_eq!(degraded["missing"]["items"][0]["source"], "catalog");
+        assert_eq!(degraded["missing"]["items"][1]["source"], "unknown");
+        Ok(())
+    }
+
+    #[test]
+    fn owner_tracks_publishes_and_restores_without_overwriting_sources() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let st = test_studio(root)?;
         let id = &st.catalog.rows[0].id;
         let other = &st.catalog.rows[1].id;
         let owner = Author {

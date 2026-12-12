@@ -4,6 +4,47 @@
   let latest=null, seen='', requestId=0, polling=false, changing=false;
   const visible=()=>dialog.open&&modalMode==='live';
   const markedKey=v=>v?.marked?[v.marked.seq,v.marked.at_ms,v.marked.id].join('/'):'';
+  const missingKey=v=>v?.last?[v.last.seq,v.last.at_ms,v.last.id].join('/'):'';
+  const missingOpen=()=>visible()&&$('liveMissing')?.open;
+  let historyKey='', loadingHistory=false;
+  function showHistory(log){
+    const list=$('liveMissingRows');
+    const count=log.items.length;
+    $('liveMissingTotals').textContent=log.unique?
+      'Реплик '+num(log.unique)+' · воспроизведений '+num(log.total)+(count<log.unique?' · последние '+count:''):
+      'Пока нет реплик, которые прозвучали без подмены.';
+    $('liveMissingWarning').textContent=[
+      log.skipped?'Не удалось прочитать строк журнала · '+num(log.skipped):'',
+      log.sceneError?'Не удалось прочитать список катсцен':''
+    ].filter(Boolean).join(' · ');
+    const top=list.scrollTop, focus=list.contains(document.activeElement)?document.activeElement.dataset.line:null;
+    list.innerHTML=log.items.map(item=>{
+      const link=item.source==='catalog',tag=link?'button':'div';
+      const time=new Date(item.at_ms).toLocaleString('ru-RU',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      const label=(item.source==='opening'?'Катсцена · ':item.source==='unknown'?'Вне каталога · ':'')+(item.label||item.id);
+      return '<'+tag+' class="liveMiss"'+(link?' data-line="'+esc(item.id)+'" title="Открыть реплику"':'')+'>'+
+        '<span class="liveMissMeta"><time>'+esc(time)+'</time><span title="Сколько раз прозвучала без подмены">× '+num(item.count)+'</span></span>'+
+        '<span>'+esc(item.text||'Русский текст отсутствует')+'</span><small>'+esc(label)+(link?' ↗':'')+'</small></'+tag+'>';
+    }).join('');
+    list.scrollTop=top;
+    if(focus)Array.from(list.children).find(el=>el.dataset.line===focus)?.focus({preventScroll:true});
+  }
+  async function loadHistory(){
+    if(!missingOpen()||loadingHistory)return;
+    const pane=$('liveMissing'), key=missingKey(latest);
+    loadingHistory=true;
+    try{
+      const result=await api('liveStatus',{missing:true});
+      if(!missingOpen()||pane!==$('liveMissing'))return;
+      showHistory(result.missing);
+      historyKey=key;
+    }catch{
+      if(missingOpen()&&pane===$('liveMissing'))$('liveMissingWarning').textContent='Журнал недоступен. Нажми «Обновить», чтобы попробовать снова.';
+    }finally{
+      loadingHistory=false;
+      if(missingOpen()&&pane!==$('liveMissing'))loadHistory();
+    }
+  }
   function displayEvent(target,event){
     const el=$(target);
     el.disabled=!event||event.label===null;
@@ -14,9 +55,9 @@
       detail.textContent=target==='liveMarked'?'В игре нажми Ctrl + Alt + V':'Запусти сцену с отслеживаемой репликой';
       return;
     }
-    label.textContent=event.label||event.id;
+    label.textContent=event.label||event.text||event.scene||event.id;
     const time=new Date(event.at_ms).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
-    detail.textContent=time+' · '+(event.replaced?'подмена':'оригинал')+(event.label===null?' · нет в каталоге':'');
+    detail.textContent=time+' · '+(event.replaced?'подмена':'оригинал')+(event.scene?' · катсцена '+event.scene:event.label===null?' · нет в каталоге':'');
   }
   function events(v){
     latest=v;
@@ -26,6 +67,7 @@
       displayEvent('liveMarked',v.marked);
       displayEvent('liveLast',v.last);
       $('liveWarning').hidden=!v.eventError;
+      if(missingOpen()&&historyKey!==missingKey(v))loadHistory();
     }
     button.classList.toggle('hasMark',Boolean(key&&seen!==key));
     button.title=key&&seen!==key?'Новая отметка из игры':'Отслеживание и подмена в игре';
@@ -79,12 +121,17 @@
       '<div class="liveEvents"><button id="liveMarked" disabled><span>Отметка · Ctrl + Alt + V</span><b>—</b><small></small></button>'+
       '<button id="liveLast" disabled><span>Последняя реплика</span><b>—</b><small></small></button></div>'+
       '<p hidden class="warn" id="liveWarning">Не удалось прочитать событие из игры. Повторяю запрос.</p>'+
+      '<details id="liveMissing"><summary>Журнал пропусков</summary>'+
+      '<p class="note">Здесь собраны отслеживаемые реплики, которые прозвучали в оригинале. Время последнего случая и число воспроизведений взяты из двух последних файлов журнала.</p>'+
+      '<div id="liveMissingTotals" role="status">Загружаю записи…</div><div id="liveMissingWarning" class="warn"></div>'+
+      '<div id="liveMissingRows"></div></details>'+
       '<h3>Текущая реплика</h3><div id="liveControls"></div>'+
       '<details><summary>Как подключить VIctory</summary><p>Открой Play-Voice.cmd в папке студии. Для своего способа запуска укажи в VICTORY_VOICE_DIR полный путь к каталогу live. Перезапуск после каждой публикации не нужен.</p>'+
       (info.root?'<code>VICTORY_VOICE_DIR='+esc(info.root+'\\live')+'</code>':'')+
       '<p>Нажми Ctrl + Alt + V в игре, затем выбери отметку здесь. Студия сохранит черновик и откроет нужную реплику. Время события показывает, когда оно произошло, даже если игра уже закрыта.</p></details></div>');
     if(latest)events(latest);
-    $('liveRefresh').onclick=refresh;
+    $('liveMissing').ontoggle=()=>{if(missingOpen())loadHistory()};
+    $('liveRefresh').onclick=()=>{loadHistory();return refresh()};
     $('livePanel').onclick=async e=>{
       const target=e.target.closest('button');
       if(!target||target.disabled)return;

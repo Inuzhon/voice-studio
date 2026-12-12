@@ -197,6 +197,7 @@ fn scan(st: &Studio) -> Result<()> {
 pub fn run(st: &Studio) -> Result<()> {
     match std::env::args().nth(2).as_deref() {
         Some("scan") => scan(st),
+        Some("opening") => crate::live::opening::run(st),
         Some("render") => render(st),
         Some("check") => evaluate(st),
         Some("recut") => recut(st),
