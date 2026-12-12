@@ -5,7 +5,7 @@ members = ["apps/studio", "crates/*", "mods"]
 default-members = [
     "apps/studio", "mods", "crates/voice-core", "crates/voice-speech",
     "crates/voice-analysis", "crates/voice-project", "crates/voice-providers",
-    "crates/voice-live",
+    "crates/voice-jobs", "crates/voice-live",
     "crates/voice-pack", "crates/opus-index", "crates/panel", "crates/zonos100",
 ]
 
@@ -21,6 +21,7 @@ voice-speech = { path = "crates/voice-speech" }
 voice-analysis = { path = "crates/voice-analysis" }
 voice-project = { path = "crates/voice-project" }
 voice-providers = { path = "crates/voice-providers" }
+voice-jobs = { path = "crates/voice-jobs" }
 voice-live = { path = "crates/voice-live" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

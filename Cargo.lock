@@ -668,6 +668,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voice-jobs"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "voice-live"
 version = "0.2.0"
 dependencies = [
