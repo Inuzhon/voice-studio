@@ -36,3 +36,31 @@ test('локальные пробы воспроизводятся без под
   await expect(page.locator('#orig')).toBeVisible()
   expect(errors).toEqual([])
 })
+
+test('полицейский пакет открывается без сервера и воспроизводит обе дорожки', async ({ page }) => {
+  const url = process.env.STUDIO_POLICE_REPORT
+  test.skip(!url, 'Нужен локальный пакет полиции')
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto(url!)
+  const audio = page.locator('audio')
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.muted = true
+  })
+  const filter = page.getByLabel('Категория')
+  for (const key of ['radio', 'patrol', 'command']) {
+    await filter.selectOption(key)
+    const row = page.locator('article').first()
+    await expect(row).toBeVisible()
+    for (const name of ['▶ Оригинал', '▶ Русский']) {
+      await row.getByRole('button', { name }).click()
+      await expect
+        .poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime))
+        .toBeGreaterThan(0)
+      await audio.evaluate((el: HTMLAudioElement) => el.pause())
+    }
+  }
+  await page.getByLabel('Поиск').fill('zzzzz12345')
+  await expect(page.locator('article')).toHaveCount(0)
+  expect(errors).toEqual([])
+})

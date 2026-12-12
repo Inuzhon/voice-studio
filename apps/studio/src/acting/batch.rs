@@ -200,6 +200,16 @@ fn take(job: &Trial, folder: &Path) -> Result<u32> {
     Ok(cost)
 }
 pub(super) fn render(st: &Studio, dir: &Path, cap: u32, n: usize, workers: usize) -> Result<()> {
+    run_batch(st, dir, cap, n, workers, false)
+}
+pub(super) fn run_batch(
+    st: &Studio,
+    dir: &Path,
+    cap: u32,
+    n: usize,
+    workers: usize,
+    premade: bool,
+) -> Result<()> {
     ensure!(
         (1..=4).contains(&workers) && n > 0 && cap > 0,
         "Нужен положительный бюджет, число запросов и 1–4 потока"
@@ -244,6 +254,20 @@ pub(super) fn render(st: &Studio, dir: &Path, cap: u32, n: usize, workers: usize
     let voices = account["voices"].as_array().context("Нет голосов")?;
     let mut checked = HashSet::new();
     for job in pending.iter().take(n) {
+        if premade {
+            let row = st.catalog.get(&job.id)?;
+            ensure!(
+                police::confirmed(row)
+                    && row.status == "single"
+                    && job.mode == "police"
+                    && voices
+                        .iter()
+                        .any(|v| v["category"] == "premade" && v["id"] == job.voice),
+                "Проверь реплику или готовый голос {}",
+                job.key
+            );
+            continue;
+        }
         let r = read(
             &st.config
                 .root

@@ -91,7 +91,7 @@ fn report(st: &Studio) -> Result<()> {
     Ok(())
 }
 
-fn unpack(st: &Studio, rows: &[&Line]) -> Result<()> {
+pub(crate) fn unpack(st: &Studio, rows: &[&Line]) -> Result<()> {
     let clips = rows.iter().map(|l| l.clip()).collect::<Result<Vec<_>>>()?;
     let tmp = tempfile::tempdir_in(&st.config.root)?;
     let paths =

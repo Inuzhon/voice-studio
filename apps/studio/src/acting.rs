@@ -16,6 +16,8 @@ use std::{
 use voice_analysis::emotion::top;
 mod batch;
 mod measure;
+pub(crate) mod police;
+mod police_pack;
 mod report;
 use batch::{plan, render};
 
@@ -131,6 +133,11 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     ensure!(valid_role(key), "Недопустимое имя подборки");
     let dir = st.config.root.join("acting").join(key);
     fs::create_dir_all(&dir)?;
+    if let [cmd] = &args[1..]
+        && cmd == "police-mix"
+    {
+        return police_pack::mix(st, &dir);
+    }
     if let [cmd, shard, total] = &args[1..]
         && cmd == "measure"
     {
@@ -143,6 +150,24 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
+        [cmd, alt] if cmd == "police-build" && valid_role(alt) => police_pack::build(st, &dir, alt),
+        [cmd] if cmd == "police-build" => police_pack::build(st, &dir, ""),
+        [cmd] if cmd == "police-verify" => police_pack::publish(st, &dir, "verify"),
+        [cmd, flag] if cmd == "police-publish" && flag == "--activate" => {
+            police_pack::publish(st, &dir, "publish")
+        }
+        [cmd] if cmd == "police-publish" => police_pack::publish(st, &dir, "preview"),
+        [cmd, flag] if cmd == "police-rollback" && flag == "--activate" => {
+            police_pack::rollback(st, &dir)
+        }
+        [cmd] if cmd == "police-scan" => police::scan(st, &dir),
+        [cmd] if cmd == "police-plan" => police::plan(st, &dir),
+        [cmd, source] if cmd == "police-revise" && valid_role(source) => {
+            police::revise(st, &dir, source)
+        }
+        [cmd, cap, n, workers, confirm] if cmd == "police-render" && confirm == "--confirmed" => {
+            batch::run_batch(st, &dir, cap.parse()?, n.parse()?, workers.parse()?, true)
+        }
         [cmd] if cmd == "report" => report::run(st, &dir),
         [cmd, focus] if cmd == "plan" => plan(st, &dir, focus),
         [cmd, cap, n, workers, confirm] if cmd == "render" && confirm == "--confirmed" => {

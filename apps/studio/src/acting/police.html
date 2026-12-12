@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Полиция · Voice Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      max-width: 1180px;
+      margin: auto;
+      padding: 36px 22px 110px;
+      background: #101519;
+      color: #f4f6fb;
+      font: 15px/1.5 system-ui;
+      color-scheme: dark;
+    }
+    small,
+    p {
+      color: #acbac7;
+    }
+    b {
+      color: #73dbc2;
+      letter-spacing: 1px;
+    }
+    h1 {
+      font-size: clamp(24px, 4vw, 36px);
+      margin: 7px 0;
+    }
+    article,
+    header,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer {
+      position: sticky;
+      top: 0;
+      background: #101519;
+      padding: 16px 0;
+      z-index: 2;
+    }
+    footer {
+      position: fixed;
+      bottom: 0;
+      top: auto;
+      border-top: 1px solid #35444b;
+      left: 0;
+      right: 0;
+      justify-content: center;
+      padding: 12px;
+    }
+    article {
+      background: #1b2228;
+      margin: 8px 0;
+      border-radius: 12px;
+      padding: 18px;
+      border: 1px solid #27333b;
+    }
+    article div {
+      flex: 1;
+      min-width: 220px;
+      overflow-wrap: anywhere;
+    }
+    button,
+    input,
+    select {
+      background: #29343c;
+      border: 1px solid #40505a;
+      border-radius: 9px;
+      padding: 10px 12px;
+      color: inherit;
+      font: inherit;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button.active {
+      background: #72dbc2;
+      color: #102017;
+    }
+    button:hover,
+    select:hover {
+      border-color: #72dbc2;
+    }
+    strong {
+      display: block;
+      font-size: 17px;
+      margin: 6px 0;
+    }
+    summary {
+      cursor: pointer;
+      color: #f1ce86;
+    }
+    audio {
+      height: 38px;
+      max-width: 100%;
+    }
+    #now {
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    details {
+      font-size: 13px;
+      margin-top: 8px;
+    }
+    #q {
+      flex: 1;
+    }
+    label {
+      white-space: nowrap;
+    }
+    em {
+      color: #f1ce86;
+    }
+    p {
+      margin: 8px 0;
+    }
+    @media (max-width: 720px) {
+      body {
+        padding: 18px 12px 130px;
+      }
+      header {
+        position: static;
+      }
+      article div {
+        flex-basis: 100%;
+      }
+    }
+  </style>
+  <b>VOICE STUDIO　 /　 ПОЛИЦИЯ</b>
+  <h1>Переговоры и патрули</h1>
+  <p id="stats"></p>
+  <header>
+    <select id="group" aria-label="Категория">
+      <option value="">Все группы</option>
+      <option value="radio">Радио и диспетчер</option>
+      <option value="patrol">Разговоры патрулей</option>
+      <option value="command">Команды и задержания</option>
+    </select>
+    <input type="search" id="q" placeholder="Текст, код сцены или голос" aria-label="Поиск" />
+    <select id="type" aria-label="Подборка">
+      <option value="">Все записи</option>
+      <option value="ready">В пакете</option>
+      <option value="retake">Повторные дубли</option>
+      <option value="check">На проверку</option></select
+    ><small id="count"></small>
+  </header>
+  <main id="list"></main>
+  <footer>
+    <span id="now">Выберите оригинал или дубль</span><audio controls preload="none"></audio>
+  </footer>
+  <script>
+    const data = POLICE_JSON,
+      $ = (id) => document.getElementById(id),
+      player = document.querySelector('audio')
+    const names = { radio: 'Радио', patrol: 'Патруль', command: 'Команда' }
+    const esc = (s) =>
+      String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    $('stats').textContent =
+      'В пакете ' +
+      data.count +
+      ' из ' +
+      data.lines.length +
+      ' · Eleven v4 · ' +
+      data.credits.toLocaleString('ru') +
+      ' кредитов · Длительность дублей подогнана под оригиналы'
+    function show() {
+      const q = $('q').value.trim().toLowerCase(),
+        t = $('type').value,
+        g = $('group').value
+      const rows = data.lines.filter(
+        (x) =>
+          (!g || x.kind === g) &&
+          (!t || (t === 'retake' ? x.retake : t === 'ready' ? x.accepted : !x.accepted)) &&
+          [x.label, x.text, x.ru, x.en, x.voice].join(' ').toLowerCase().includes(q),
+      )
+      $('count').textContent = 'Найдено ' + rows.length
+      $('list').replaceChildren()
+      for (const x of rows) {
+        const a = document.createElement('article')
+        a.innerHTML =
+          '<div><small>' +
+          esc(names[x.kind]) +
+          ' · ' +
+          esc(x.label) +
+          ' · ' +
+          (x.ms / 1000).toFixed(2) +
+          ' с</small><strong>' +
+          esc(x.text) +
+          '</strong><small>' +
+          esc(x.voice) +
+          ' · темп ' +
+          x.tempo.toFixed(2) +
+          '×' +
+          (x.retake ? ' · повтор' : '') +
+          (x.accepted ? '' : ' · <em>на проверку</em>') +
+          '</small><details><summary>Текст и распознавание</summary><p>' +
+          esc(x.en) +
+          '</p><p>Субтитры · ' +
+          esc(x.ru) +
+          '</p><p>GigaAM · ' +
+          esc(x.transcript) +
+          ' (' +
+          x.words.toFixed(0) +
+          '%)</p></details></div>'
+        for (const original of [true, false]) {
+          const b = document.createElement('button')
+          b.textContent = original ? '▶ Оригинал' : '▶ Русский'
+          b.onclick = () => {
+            document.querySelector('.active')?.classList.remove('active')
+            b.classList.add('active')
+            player.src = original ? 'originals/' + x.id + '.wav' : 'takes/' + x.hash + '.wav'
+            $('now').textContent = x.label + ' · ' + (original ? 'Оригинал' : 'Русский')
+            player.play().catch((e) => {
+              if (e.name !== 'AbortError') $('now').textContent = 'Не удалось открыть WAV'
+            })
+          }
+          a.append(b)
+        }
+        $('list').append(a)
+      }
+    }
+    $('q').oninput = show
+    $('group').onchange = show
+    $('type').onchange = show
+    show()
+  </script>
+</html>

@@ -151,6 +151,14 @@ fn api(
             let voice = v["voice"].as_str().unwrap_or("");
             let kind = v["voiceKind"].as_str().unwrap_or("");
             let undubbed = v["undubbed"] == true;
+            let police = v["police"].as_str().unwrap_or("");
+            ensure!(
+                matches!(
+                    police,
+                    "" | "all" | "radio" | "patrol" | "command" | "review"
+                ),
+                "Неизвестный раздел полиции"
+            );
             let chapter_number = match chapter {
                 "" | "unknown" | "mapped" => 0,
                 "1" | "2" | "3" | "4" | "5" => chapter.parse::<u8>()?,
@@ -184,6 +192,15 @@ fn api(
                     continue;
                 }
                 if !bank.is_empty() && bank != r.bank {
+                    continue;
+                }
+                if !police.is_empty()
+                    && if police == "all" {
+                        !acting::police::confirmed(r)
+                    } else {
+                        acting::police::category(r) != police
+                    }
+                {
                     continue;
                 }
                 let ok = match filter {
