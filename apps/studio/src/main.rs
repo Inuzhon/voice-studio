@@ -162,11 +162,12 @@ fn api(
                 {
                     continue;
                 }
-                let e = if filter != "single" || !words.is_empty() {
-                    p.get(&r.id)
-                } else {
-                    None
-                };
+                let e = p.get(&r.id);
+                let hidden = e.is_some_and(|x| x.hidden);
+                // Hidden lines leave every list but the one that shows them.
+                if hidden && filter != "hidden" && v["hidden"] != true {
+                    continue;
+                }
                 if !bank.is_empty() && bank != r.bank {
                     continue;
                 }
@@ -176,6 +177,7 @@ fn api(
                     "takes" => e.is_some_and(|x| !x.takes.is_empty()),
                     "published" => library.lines.contains_key(&r.id),
                     "trash" => author.owner() && e.is_some_and(|x| !x.trash.is_empty()),
+                    "hidden" => hidden,
                     "ready" => e.is_some_and(|x| x.selected.is_some()),
                     "todo" => r.status == "single" && e.is_none_or(|x| x.selected.is_none()),
                     _ => r.status == filter,
@@ -217,7 +219,7 @@ fn api(
                             .map(|s| s.percent())
                             .max_by(f64::total_cmp)
                     });
-                    json!({"row":r,"draft":e.map(|x|&x.draft),"published":library.lines.contains_key(&r.id),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best})
+                    json!({"row":r,"draft":e.map(|x|&x.draft),"published":library.lines.contains_key(&r.id),"ready":e.is_some_and(|x|x.selected.is_some()),"takes":e.map_or(0,|x|x.takes.len()),"best":best,"hidden":e.is_some_and(|x|x.hidden)})
             }).collect::<Vec<_>>();
             Ok(json!({"count":count,"rows":results,"offset":page_offset,"position":position}))
         }
@@ -313,6 +315,25 @@ fn api(
                 Ok(())
             })?;
             Ok(json!(true))
+        }
+        "hide" => {
+            ensure!(
+                author.editor(),
+                "Скрывать реплики может редактор или владелец"
+            );
+            let hidden = v["hidden"] == true;
+            st.update(id, |e| {
+                e.hidden = hidden;
+                team::annotate(
+                    e,
+                    author,
+                    "hide",
+                    "",
+                    if hidden { "hidden" } else { "shown" },
+                );
+                Ok(())
+            })?;
+            Ok(json!(hidden))
         }
         "record" => Ok(json!(st.queue_take(id, v, upload, author)?)),
         "exports" => Ok(json!(voice_core::archive::exports(

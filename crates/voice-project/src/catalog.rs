@@ -242,6 +242,9 @@ pub struct Entry {
     pub draft: Draft,
     pub takes: Vec<Take>,
     pub selected: Option<String>,
+    /// Kept out of the catalog until it is shown again; takes, scores and the package stay untouched.
+    #[serde(default)]
+    pub hidden: bool,
 }
 pub type Project = std::collections::BTreeMap<String, Entry>;
 pub fn load_project(root: &Path) -> Result<Project> {
@@ -313,5 +316,21 @@ fn project_roundtrip() -> Result<()> {
         serde_json::to_value(load_project(root)?)?,
         serde_json::to_value(data)?
     );
+    Ok(())
+}
+#[test]
+fn hidden_lines_survive_a_save_and_old_entries_stay_visible() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    // An entry written before the flag existed reads as visible.
+    fs::write(
+        root.join("project.json"),
+        br#"{"00a":{"draft":{"text":"old","style":"","zonos_style":"","actor":"","notes":"","star":false},"takes":[],"selected":null}}"#,
+    )?;
+    let mut data = load_project(root)?;
+    assert!(!data["00a"].hidden);
+    data.entry("00a".into()).or_default().hidden = true;
+    save(root, &data, "00a")?;
+    assert!(load_project(root)?["00a"].hidden);
     Ok(())
 }

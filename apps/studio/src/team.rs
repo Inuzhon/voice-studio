@@ -311,7 +311,7 @@ pub fn allow(author: &Author, v: &Value) -> Result<()> {
             Ok(())
         }
         "save" | "montageDraft" | "preview" | "fragment" | "importPart" | "montage" | "record"
-        | "recognize" | "compareImport"
+        | "recognize" | "compareImport" | "hide"
             if author.editor() =>
         {
             Ok(())
