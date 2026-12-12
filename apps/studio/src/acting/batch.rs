@@ -317,6 +317,17 @@ pub(super) fn run_batch(
     let voices = account["voices"].as_array().context("Нет голосов")?;
     let mut checked = HashSet::new();
     for job in pending.iter().take(n) {
+        if !premade && job.mode == "story" && job.profile.starts_with("stock:") {
+            ensure!(
+                story::allowed(st.catalog.get(&job.id)?, job)
+                    && voices
+                        .iter()
+                        .any(|v| story::stock(v, &job.profile[6..]) && v["id"] == job.voice),
+                "Проверь готовый голос {}",
+                job.role
+            );
+            continue;
+        }
         if premade {
             let row = st.catalog.get(&job.id)?;
             if police::chase(row) && job.profile == format!("chase:{}", job.role) {

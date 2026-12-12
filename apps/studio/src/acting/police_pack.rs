@@ -1,5 +1,18 @@
 use super::*;
 use batch::Trial;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    Police,
+    Story,
+}
+impl Scope {
+    fn allows(self, row: &voice_project::catalog::Line, t: &Trial) -> bool {
+        match self {
+            Self::Police => police::confirmed(row) && t.mode == "police" && row.status == "single",
+            Self::Story => story::allowed(row, t),
+        }
+    }
+}
 use voice_analysis::delivery;
 use voice_core::audio;
 use voice_live::{TABLE_BYTES, Table, bounded, index};
@@ -24,7 +37,7 @@ fn put(path: &Path, b: &[u8]) -> Result<()> {
         atomic(path, b, false)
     }
 }
-fn read_set(st: &Studio, dir: &Path) -> Result<BTreeMap<String, Value>> {
+fn read_set(st: &Studio, dir: &Path, scope: Scope) -> Result<BTreeMap<String, Value>> {
     let jobs = batch::jobs(dir)?;
     ensure!(
         data(&dir.join("locked-plan.json"))? == json!(jobs),
@@ -36,8 +49,7 @@ fn read_set(st: &Studio, dir: &Path) -> Result<BTreeMap<String, Value>> {
         let v = data(&dir.join(format!("metrics/{}.json", t.key)))?;
         let receipt = data(&dir.join(format!("takes/{}.json", t.key)))?;
         ensure!(
-            police::confirmed(row)
-                && t.mode == "police"
+            scope.allows(row, &t)
                 && v["id"] == t.id
                 && v["label"] == row.label
                 && v["text"] == t.text
@@ -63,6 +75,16 @@ fn eligible(v: &Value, chase: bool) -> Result<bool> {
         && v["tempo"].as_f64().context("Нет темпа")? <= max_tempo
         && v["words"].as_f64().context("Нет оценки")? >= min_words)
 }
+fn story_ready(v: &Value, decision: Option<&str>) -> Result<bool> {
+    if decision == Some("skip") {
+        return Ok(false);
+    }
+    if decision == Some("original") {
+        return Ok(!v["transcript"].as_str().unwrap_or("").is_empty()
+            && v["tempo"].as_f64().context("Нет темпа")? <= 1.25);
+    }
+    eligible(v, true)
+}
 fn radio_pitch(st: &Studio, dir: &Path, v: &mut Value) -> Result<()> {
     let id = crate::arg(v, "id")?;
     let reference = st.original(id)?;
@@ -84,13 +106,13 @@ fn rank(v: &Value, chase: bool) -> Result<f64> {
     let penalty = if eligible(v, chase)? { 0. } else { 10000. };
     Ok(penalty + score(v)? + v["pitch_delta"].as_f64().unwrap_or(0.) * 3.)
 }
-pub(super) fn build(st: &Studio, dir: &Path, second: &str) -> Result<()> {
-    let first = read_set(st, dir)?;
+pub(super) fn build(st: &Studio, dir: &Path, second: &str, scope: Scope) -> Result<()> {
+    let first = read_set(st, dir, scope)?;
     let alt_dir = st.config.root.join("acting").join(second);
     let mut alt = if second.is_empty() {
         BTreeMap::new()
     } else {
-        read_set(st, &alt_dir)?
+        read_set(st, &alt_dir, scope)?
     };
     let target = dir.join("pack");
     let picks = dir.join("picks.json");
@@ -137,11 +159,15 @@ pub(super) fn build(st: &Studio, dir: &Path, second: &str) -> Result<()> {
         v["retake"] = json!(from != dir);
         v["before"] = original_tempo;
         // Short chase calls need intelligible numbers and directions even at speed.
-        let accept = decision.as_deref() != Some("skip")
-            && !v["transcript"].as_str().unwrap_or("").is_empty()
-            && (decision.is_some()
-                || (eligible(&v, chase)?
-                    && v["pitch_delta"].as_f64().is_none_or(|delta| delta <= 6.)));
+        let accept = if scope == Scope::Story {
+            story_ready(&v, decision.as_deref())?
+        } else {
+            decision.as_deref() != Some("skip")
+                && !v["transcript"].as_str().unwrap_or("").is_empty()
+                && (decision.is_some()
+                    || (eligible(&v, chase)?
+                        && v["pitch_delta"].as_f64().is_none_or(|delta| delta <= 6.)))
+        };
         let mut route = index(st, &id)?;
         let sound = wav(&from.join(format!("listen/{id}.wav")), route.samples)?;
         let hash = blake3::hash(&sound).to_string();
@@ -227,7 +253,7 @@ fn live_path(st: &Studio) -> Result<std::path::PathBuf> {
     }
     Ok(live)
 }
-pub(super) fn publish(st: &Studio, dir: &Path, mode: &str) -> Result<()> {
+pub(super) fn publish(st: &Studio, dir: &Path, mode: &str, scope: Scope) -> Result<()> {
     let live = live_path(st)?;
     let (active, rev) = Table::load(&live)?;
     let pack = dir.join("pack");
@@ -238,13 +264,45 @@ pub(super) fn publish(st: &Studio, dir: &Path, mode: &str) -> Result<()> {
         .into_iter()
         .map(|r| (r.id.clone(), r))
         .collect();
+    let mut approved = if scope == Scope::Story {
+        let mut jobs = read_set(st, dir, scope)?;
+        let report = data(&pack.join("report.json"))?;
+        let picks = dir.join("picks.json");
+        let edits = if picks.try_exists()? {
+            data(&picks)?
+        } else {
+            Value::Null
+        };
+        let mut approved = BTreeMap::new();
+        for line in report["lines"].as_array().context("Нет отчёта")? {
+            let id = crate::arg(line, "id")?;
+            let metrics = jobs.remove(id).context("Неизвестная реплика")?;
+            ensure!(line["hash"] == metrics["hash"] && line["key"] == metrics["key"]);
+            if line["accepted"] == true {
+                let choice = edits[crate::arg(&metrics, "label")?].as_str();
+                ensure!(story_ready(&metrics, choice)?, "Дубль не прошёл контроль");
+                approved.insert(id.to_owned(), metrics["hash"].clone());
+            }
+        }
+        ensure!(jobs.is_empty() && approved.len() == delta.entries.len());
+        approved
+    } else {
+        BTreeMap::new()
+    };
     let mut changed = 0;
     let mut audio = Vec::new();
     let mut size = 0;
     for item in delta.entries {
         let id = &item.id;
         let row = st.catalog.get(id)?;
-        ensure!(police::confirmed(row), "Проверь роль");
+        if scope == Scope::Police {
+            ensure!(police::confirmed(row), "Проверь роль");
+        } else {
+            ensure!(
+                approved.remove(id) == Some(json!(item.take)),
+                "Проверь сюжетный дубль"
+            );
+        }
         let hash = item.take.as_ref().context("Нет дубля")?;
         let mut expected = index(st, id)?;
         expected.take = item.take.clone();
@@ -343,12 +401,9 @@ pub(super) fn rollback(st: &Studio, dir: &Path) -> Result<()> {
     atomic(&live.join("current.json"), &old, true)
 }
 
-fn one(st: &Studio, dir: &Path, t: &Trial) -> Result<Value> {
+fn one(st: &Studio, dir: &Path, t: &Trial, scope: Scope) -> Result<Value> {
     let row = st.catalog.get(&t.id)?;
-    ensure!(
-        police::confirmed(row) && t.mode == "police" && row.status == "single",
-        "Проверь отбор"
-    );
+    ensure!(scope.allows(row, t), "Проверь отбор");
     let base = dir.join("takes").join(&t.key);
     let meta: Value = serde_json::from_slice(&fs::read(base.with_extension("json"))?)?;
     ensure!(
@@ -441,10 +496,10 @@ fn one(st: &Studio, dir: &Path, t: &Trial) -> Result<Value> {
         true,
     )?;
     Ok(
-        json!({"id":t.id,"label":row.label,"key":t.key,"voice":t.role,"kind":police::category(row),"tag":t.tag,"text":t.text,"ru":Draft::new(row).text,"en":row.en,"radio32":radio32,"ms":row.samples/rate,"input_ms":input.len()/rate as usize,"tempo":ratio.max(1.),"offset_ms":offset/rate as usize,"peak":after.peak,"words":words,"transcript":transcript,"hash":hash,"cost":meta["cost"]}),
+        json!({"id":t.id,"label":row.label,"key":t.key,"voice":t.role,"kind":if scope==Scope::Story{"story"}else{police::category(row)},"tag":t.tag,"text":t.text,"ru":Draft::new(row).text,"en":row.en,"radio32":radio32,"ms":row.samples/rate,"input_ms":input.len()/rate as usize,"tempo":ratio.max(1.),"offset_ms":offset/rate as usize,"peak":after.peak,"words":words,"transcript":transcript,"hash":hash,"cost":meta["cost"]}),
     )
 }
-pub(super) fn mix(st: &Studio, dir: &Path) -> Result<()> {
+pub(super) fn mix(st: &Studio, dir: &Path, scope: Scope) -> Result<()> {
     let lock = fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -470,7 +525,7 @@ pub(super) fn mix(st: &Studio, dir: &Path) -> Result<()> {
         {
             continue;
         }
-        let value = one(st, dir, &t).with_context(|| t.key.clone())?;
+        let value = one(st, dir, &t, scope).with_context(|| t.key.clone())?;
         save(&file, &value)?;
         count += 1;
         if count % 20 == 0 {

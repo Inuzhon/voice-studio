@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn reviewed_story_still_requires_audio_and_pacing() -> Result<()> {
+    let mut m = json!({"tempo":1.12,"words":70.,"transcript":"мископ"});
+    assert!(!story_ready(&m, None)?);
+    assert!(story_ready(&m, Some("original"))?);
+    m["words"] = json!(100.);
+    assert!(story_ready(&m, None)?);
+    assert!(!story_ready(&m, Some("skip"))?);
+    m["tempo"] = json!(1.26);
+    assert!(!story_ready(&m, Some("original"))?);
+    m["tempo"] = json!(1.);
+    m["transcript"] = json!("");
+    assert!(!story_ready(&m, Some("original"))?);
+    Ok(())
+}
+
+#[test]
 fn choose_intelligible_calls_before_matching_pitch() -> Result<()> {
     let mut a = json!({"tempo":1.1,"words":90.,"transcript":"Центр","pitch_delta":1.});
     let mut b = a.clone();
@@ -77,14 +93,14 @@ fn police_pack_is_additive_and_rollback_respects_later_edits() -> Result<()> {
         &serde_json::to_vec(&json!({"version":1,"entries":[entry]}))?,
         false,
     )?;
-    publish(&st, root, "preview")?;
+    publish(&st, root, "preview", Scope::Police)?;
     assert_eq!(data(&current)?, prior);
-    publish(&st, root, "publish")?;
+    publish(&st, root, "publish", Scope::Police)?;
     let active_bytes = fs::read(&current)?;
     let active = data(&current)?;
     assert_eq!(active["entries"].as_array().unwrap().len(), 2);
-    publish(&st, root, "verify")?;
-    publish(&st, root, "publish")?;
+    publish(&st, root, "verify", Scope::Police)?;
+    publish(&st, root, "publish", Scope::Police)?;
     st.library.lock().unwrap().lines.insert(id.clone(), hash);
     assert_eq!(list("radio")?["count"], 0);
     atomic(&current, &serde_json::to_vec_pretty(&active)?, true)?;

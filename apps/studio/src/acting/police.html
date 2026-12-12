@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru">
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Полиция · Voice Studio</title>
+  <title>Сравнение дублей · Voice Studio</title>
   <style>
     * {
       box-sizing: border-box;
@@ -133,8 +133,8 @@
       }
     }
   </style>
-  <b>VOICE STUDIO　 /　 ПОЛИЦИЯ</b>
-  <h1>Переговоры и патрули</h1>
+  <b>VOICE STUDIO　 /　 ОЗВУЧКА</b>
+  <h1>Оригиналы и русские дубли</h1>
   <p id="stats"></p>
   <header>
     <select id="group" aria-label="Категория">
@@ -159,7 +159,8 @@
     const data = POLICE_JSON,
       $ = (id) => document.getElementById(id),
       player = document.querySelector('audio')
-    const names = { radio: 'Радио', patrol: 'Патруль', command: 'Команда' }
+    if (data.lines.every((x) => x.kind === 'story')) $('group').hidden = true
+    const names = { story: 'Сюжет', radio: 'Радио', patrol: 'Патруль', command: 'Команда' }
     const esc = (s) =>
       String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     $('stats').textContent =

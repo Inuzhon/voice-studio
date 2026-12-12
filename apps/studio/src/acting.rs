@@ -19,7 +19,9 @@ mod measure;
 pub(crate) mod police;
 mod police_pack;
 mod report;
+mod story;
 use batch::{plan, render};
+use police_pack::Scope::{Police, Story};
 
 fn save(path: &Path, value: &impl Serialize) -> Result<()> {
     let tmp = tempfile::NamedTempFile::new_in(path.parent().context("Нет папки")?)?;
@@ -133,10 +135,15 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     ensure!(valid_role(key), "Недопустимое имя подборки");
     let dir = st.config.root.join("acting").join(key);
     fs::create_dir_all(&dir)?;
-    if let [cmd] = &args[1..]
-        && cmd == "police-mix"
+    if let [cmd, chapter, first, last] = &args[1..]
+        && cmd == "story-scan"
     {
-        return police_pack::mix(st, &dir);
+        return story::scan(st, &dir, chapter.parse()?, first.parse()?, last.parse()?);
+    }
+    if let [cmd] = &args[1..]
+        && matches!(cmd.as_str(), "police-mix" | "story-mix")
+    {
+        return police_pack::mix(st, &dir, if cmd == "story-mix" { Story } else { Police });
     }
     if let [cmd, shard, total] = &args[1..]
         && cmd == "measure"
@@ -150,19 +157,31 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
+        [cmd] if cmd == "story-plan" => story::plan(st, &dir),
+        [cmd] if cmd == "story-build" => police_pack::build(st, &dir, "", Story),
+        [cmd] if cmd == "story-verify" => police_pack::publish(st, &dir, "verify", Story),
+        [cmd] if cmd == "story-publish" => police_pack::publish(st, &dir, "preview", Story),
+        [cmd, flag] if cmd == "story-publish" && flag == "--activate" => {
+            police_pack::publish(st, &dir, "publish", Story)
+        }
+        [cmd, flag] if cmd == "story-rollback" && flag == "--activate" => {
+            police_pack::rollback(st, &dir)
+        }
         [cmd, dest] if cmd == "police-steady" && valid_role(dest) => {
             batch::steady(&dir, &st.config.root.join("acting").join(dest))
         }
         [cmd, dest] if cmd == "police-resume" && valid_role(dest) => {
             batch::resume(&dir, &st.config.root.join("acting").join(dest))
         }
-        [cmd, alt] if cmd == "police-build" && valid_role(alt) => police_pack::build(st, &dir, alt),
-        [cmd] if cmd == "police-build" => police_pack::build(st, &dir, ""),
-        [cmd] if cmd == "police-verify" => police_pack::publish(st, &dir, "verify"),
-        [cmd, flag] if cmd == "police-publish" && flag == "--activate" => {
-            police_pack::publish(st, &dir, "publish")
+        [cmd, alt] if cmd == "police-build" && valid_role(alt) => {
+            police_pack::build(st, &dir, alt, Police)
         }
-        [cmd] if cmd == "police-publish" => police_pack::publish(st, &dir, "preview"),
+        [cmd] if cmd == "police-build" => police_pack::build(st, &dir, "", Police),
+        [cmd] if cmd == "police-verify" => police_pack::publish(st, &dir, "verify", Police),
+        [cmd, flag] if cmd == "police-publish" && flag == "--activate" => {
+            police_pack::publish(st, &dir, "publish", Police)
+        }
+        [cmd] if cmd == "police-publish" => police_pack::publish(st, &dir, "preview", Police),
         [cmd, flag] if cmd == "police-rollback" && flag == "--activate" => {
             police_pack::rollback(st, &dir)
         }
