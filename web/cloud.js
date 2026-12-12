@@ -65,6 +65,8 @@ const Cloud=(()=>{
     $('dropPin').hidden=!saved;
   }
   function update(data,line){
+    $('leadReview').hidden=!data.leads;
+    $('leadReview').onclick=()=>window.open('/leads','_blank','noopener');
     if(!data.providers)return false;
     if(!mounted){
       mounted=true;

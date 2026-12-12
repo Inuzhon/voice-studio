@@ -7,6 +7,7 @@ mod delivery;
 mod editor;
 #[cfg(test)]
 mod editor_tests;
+mod leads;
 mod live;
 mod night;
 mod profiles;
@@ -52,6 +53,7 @@ fn api(
             let story = &st.catalog.story;
             info["story"] = json!({"groups":story.groups,"mapped":story.mapped,"direct":story.direct,"heard":st.heard.lock().unwrap().order.len()});
             if author.owner() {
+                info["leads"] = json!(st.config.root.join("lead-cast/results.json").is_file());
                 info["providers"] = cloud::status();
             }
             if !author.owner() {
@@ -64,6 +66,7 @@ fn api(
         "members" => access.manage(author, v),
         "provider" => cloud::manage(author, v),
         "actors" => cloud::actors::api(st, author, v, upload),
+        "leadReport" => leads::results(st),
         "live" | "liveStatus" => live::api(st, author, v),
         "review" | "save" => team::write(st, author, v, access.enabled),
         "feed" => team::feed(st, v),
@@ -371,6 +374,16 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
     let token = access.page_token(*r.remote_addr().context("Нет клиента")?, host)?;
     if *r.method() == Method::Get {
         return match r.url() {
+            "/leads" if !token.is_empty() => Ok((
+                "text/html; charset=utf-8",
+                include_str!("../web/leads.html")
+                    .replace("__SESSION__", token)
+                    .into_bytes(),
+            )),
+            "/leads.js" => Ok((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../web/leads.js").to_vec(),
+            )),
             "/" => Ok((
                 "text/html; charset=utf-8",
                 include_str!("../web/index.html")
@@ -459,6 +472,10 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
         (serde_json::from_slice(&body)?, None)
     };
     author.allow(&v)?;
+    if v["op"] == "leadAudio" {
+        ensure!(author.owner(), "Только для владельца");
+        return Ok(("audio/wav", leads::listen(st, &v)?));
+    }
     if v["op"] == "elevenPreview" {
         return Ok((
             "audio/mpeg",
@@ -562,6 +579,12 @@ fn open(port: u16) -> Result<()> {
 }
 fn main() -> Result<()> {
     let config = Config::load()?;
+    if std::env::args().nth(1).as_deref() == Some("--leads") {
+        return leads::run(
+            Studio::new(config)?.as_ref(),
+            std::env::args().nth(2).as_deref().unwrap_or("scan"),
+        );
+    }
     if std::env::args().nth(1).as_deref() == Some("--qwen-night") {
         return night::run(&config.root, std::env::args().any(|a| a == "--dry-run"));
     }

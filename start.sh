@@ -13,6 +13,7 @@ VIctory · Студия озвучки
   --no-open   Не открывать браузер
   --qwen-night   Сравнить две серии Qwen на CPU и выйти
   --compare-qwen Пересчитать оценки Qwen и выйти
+  --leads report Пересчитать оценки Люсии и Джейсона без синтеза
   -h, --help  Показать справку без сборки и запуска
 
 Если программа отсутствует или устарела, понадобится Windows Cargo.
@@ -59,7 +60,7 @@ if [ "$build" = yes ]; then
 fi
 
 case "${1-}" in
-    --qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
+    --leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
         exec "$exe" "$@" ;;
 esac
 if [ "$open" = no ]; then

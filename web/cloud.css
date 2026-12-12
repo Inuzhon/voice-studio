@@ -9,7 +9,7 @@
 .keyRow .heading{margin-bottom:8px}
 #cloudFields select{overflow:hidden;text-overflow:ellipsis}
 #cloudPin:not(:disabled),#usePin{color:var(--gold)}
-#audition{margin:10px 0 0;color:var(--gold)}
+#audition,#leadReview{margin:10px 0 0;color:var(--gold)}
 dialog:has(#auditionPanel){width:min(720px,94vw)}
 #auditionPanel .audNav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
 .audNav button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
