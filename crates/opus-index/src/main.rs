@@ -1,5 +1,6 @@
 //! Build local mono Opus fingerprints without creating a game package.
 mod awc;
+mod global;
 mod verify;
 use anyhow::{Context, Result, bail, ensure};
 use awc::Record;
@@ -10,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-const USAGE: &str = "opus-index.exe [--id <24 hex>]... [--group INT_PROLO] [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
+const USAGE: &str = "opus-index.exe --global | --ensure-global\nopus-index.exe [--id <24 hex>]... [--group INT_PROLO] [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
 struct Config {
     game: PathBuf,
     cli: PathBuf,
@@ -123,6 +124,7 @@ fn write_once(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 struct Line {
     id: String,
+    group: String,
     stream: u32,
     samples: u32,
 }
@@ -150,18 +152,21 @@ fn takes(studio: &Path, ids: &mut BTreeSet<String>) -> Result<()> {
     }
     Ok(())
 }
-fn lines(index: &Path, ids: &BTreeSet<String>, group: Option<&str>) -> Result<Banks> {
-    let reader = BufReader::new(fs::File::open(index)?);
+fn lines(index: &Path, ids: &BTreeSet<String>, group: Option<&str>, all: bool) -> Result<Banks> {
+    let mut reader = BufReader::new(fs::File::open(index)?).lines();
+    let header = reader.next().context("Пустой каталог реплик")??;
+    ensure!(
+        header.trim_start_matches('\u{feff}')
+            == "status\twave\tstream\tlabel\tspeaker_hint\tru\ten\tarchive\tbank\tcontainer\tselector\tstreams\tformat\tsamples48k",
+        "Нужен voices.tsv из VoiceIndex"
+    );
     let mut banks = BTreeMap::new();
     let mut matched = BTreeSet::new();
-    for line in reader.lines().skip(1) {
+    for (number, line) in reader.enumerate() {
         let s = line?;
-        if !s.starts_with("single\t") {
-            continue;
-        }
         let f = s.split('\t').collect::<Vec<_>>();
-        ensure!(f.len() == 14, "Повреждён индекс голосов");
-        if f[12] != "Opus-mono" {
+        ensure!(f.len() == 14, "Ошибка TSV, строка {}", number + 2);
+        if f[0] != "single" || f[12] != "Opus-mono" || f[13] == "0" {
             continue;
         }
         let id = blake3::hash(
@@ -173,11 +178,11 @@ fn lines(index: &Path, ids: &BTreeSet<String>, group: Option<&str>) -> Result<Ba
         )
         .to_hex()[..24]
             .to_owned();
-        // A 29-bit stream hash alone can also hit unrelated ambient speech.
-        // Bulk tracking stays in the story archive for the selected group.
+        // Legacy --group selects only story lines. The global index also
+        // admits ambient speech and checks pair uniqueness across archives.
         let grouped = f[7] == "pack/story000/story000.rpf"
             && group.is_some_and(|g| f[1].split_once("AU_").is_some_and(|(key, _)| key == g));
-        if !ids.contains(&id) && !grouped {
+        if !all && !ids.contains(&id) && !grouped {
             continue;
         }
         ensure!(matches!(f[7], "pack/story000/story000.rpf" | "audio.rpf"));
@@ -188,6 +193,7 @@ fn lines(index: &Path, ids: &BTreeSet<String>, group: Option<&str>) -> Result<Ba
         ensure!(matched.insert(id.clone()), "Дублируется {id}");
         let line = Line {
             id,
+            group: f[1].split_once("AU_").map_or("other", |p| p.0).into(),
             stream: u32::from_str_radix(f[2], 16)?,
             samples: f[13].parse()?,
         };
@@ -340,6 +346,10 @@ fn report(records: &[Record]) {
 }
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
+    if let Some(flag @ ("--global" | "--ensure-global")) = std::env::args().nth(1).as_deref() {
+        ensure!(args.len() == 1, "{USAGE}");
+        return global::build(&Config::load()?, flag == "--ensure-global");
+    }
     let mut ids = BTreeSet::new();
     let mut check = false;
     let mut group = None;
@@ -390,7 +400,7 @@ fn main() -> Result<()> {
         );
         load_traces(&conf.out, &ids)?
     } else {
-        let banks = lines(&conf.index, &ids, group.as_deref())?;
+        let banks = lines(&conf.index, &ids, group.as_deref(), false)?;
         process(&conf, banks, trace, verify)?
     };
     report(&records);

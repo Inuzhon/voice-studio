@@ -26,8 +26,23 @@ if not exist "%ENGINE_DIR%\target\voice\victory.exe" (
   echo Build the voice profile first. See docs\live.md. 1>&2
   exit /b 2
 )
-if not exist "%VICTORY_VOICE_DIR%\current.json" (
-  echo No live catalogue yet. Track a line in Voice Studio first. 1>&2
+rem Prepare fingerprints before starting the game. Never rescan archives in XApu.
+set "OPUS_INDEX=%~dp0target\release\opus-index.exe"
+if exist "%~dp0opus-index.exe" set "OPUS_INDEX=%~dp0opus-index.exe"
+if not exist "%OPUS_INDEX%" (
+  echo Missing opus-index.exe. Run sh start.sh or restore the portable bundle. 1>&2
+  exit /b 2
+)
+pushd "%~dp0" || exit /b 2
+"%OPUS_INDEX%" --ensure-global
+set "INDEX_RESULT=%errorlevel%"
+popd
+if not "%INDEX_RESULT%"=="0" (
+  echo Voice Studio: cannot verify global speech index. Check .env and game archives. 1>&2
+  exit /b 2
+)
+if not exist "%VICTORY_VOICE_DIR%\global-v1.bin" (
+  echo Global index not found in VICTORY_VOICE_DIR. Check the cache directory. 1>&2
   exit /b 2
 )
 rem Saved F1 and .env choices beat --set-default. The runtime switches override them.

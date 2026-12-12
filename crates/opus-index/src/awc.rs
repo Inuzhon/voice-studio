@@ -51,7 +51,7 @@ pub fn parse(awc: &[u8], stream: u32, samples: u32) -> Result<Vec<&[u8]>> {
     let flags = u16::from_le_bytes(read(awc, 6)?);
     let count = word(awc, 8)? as usize;
     ensure!(
-        (1..=256).contains(&count) && samples > 0,
+        (1..=4096).contains(&count) && samples > 0,
         "Некорректная длина или число потоков"
     );
     let mut pos = 16;

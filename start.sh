@@ -11,6 +11,8 @@ VIctory · Студия озвучки
   --team      Командный режим (по умолчанию)
   --local     Только на этом компьютере
   --no-open   Браузер не открывается
+  --ensure-global   Проверка индекса реплик и сборка при изменениях
+  --global          Повторная сборка индекса реплик
   --qwen-night   Сравнение двух серий Qwen на CPU с выходом
   --compare-qwen Пересчёт оценок Qwen с выходом
   --leads report Пересчёт оценок Люсии и Джейсона без синтеза
@@ -38,6 +40,11 @@ for arg do
 done
 
 CDPATH='' cd -P -- "$(dirname -- "$0")"
+case "${1-}" in
+    --global|--ensure-global)
+        cargo.exe build --release --locked --bin opus-index --target-dir target
+        exec ./target/release/opus-index.exe "$@" ;;
+esac
 exe=./target/release/voice-studio.exe
 build=no
 if [ ! -f "$exe" ] || [ ! -f ./target/release/voice-pack.exe ] || [ ! -f ./target/release/opus-index.exe ]; then
