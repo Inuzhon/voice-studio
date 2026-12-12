@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-const USAGE: &str = "opus-index.exe --global | --ensure-global\nopus-index.exe [--id <24 hex>]... [--group INT_PROLO] [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
+const USAGE: &str = "opus-index.exe --global | --ensure-global\nopus-index.exe --ambient [--bank 0x<16 hex>]...\nopus-index.exe --ambient-trace <subset.tsv>\nopus-index.exe --chase-index | --install-chase-index\nopus-index.exe [--id <24 hex>]... [--group INT_PROLO] [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
 struct Config {
     game: PathBuf,
     cli: PathBuf,
@@ -346,6 +346,21 @@ fn report(records: &[Record]) {
 }
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
+    if std::env::args().nth(1).as_deref() == Some("--install-chase-index") {
+        ensure!(args.len() == 1, "{USAGE}");
+        return global::ambient::chase::install(&Config::load()?);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--chase-index") {
+        ensure!(args.len() == 1, "{USAGE}");
+        return global::ambient::chase::build(&Config::load()?);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--ambient") {
+        return global::ambient::scan(&Config::load()?, args.skip(1));
+    }
+    if std::env::args().nth(1).as_deref() == Some("--ambient-trace") {
+        ensure!(args.len() == 2, "{USAGE}");
+        return global::ambient::trace(&Config::load()?, Path::new(&args.nth(1).context(USAGE)?));
+    }
     if let Some(flag @ ("--global" | "--ensure-global")) = std::env::args().nth(1).as_deref() {
         ensure!(args.len() == 1, "{USAGE}");
         return global::build(&Config::load()?, flag == "--ensure-global");

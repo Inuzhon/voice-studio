@@ -36,13 +36,13 @@ impl Record {
         }
     }
 }
-fn read<const N: usize>(data: &[u8], pos: usize) -> Result<[u8; N]> {
+pub(crate) fn read<const N: usize>(data: &[u8], pos: usize) -> Result<[u8; N]> {
     Ok(data
         .get(pos..pos + N)
         .context("Обрезанный AWC")?
         .try_into()?)
 }
-fn word(data: &[u8], pos: usize) -> Result<u32> {
+pub(crate) fn word(data: &[u8], pos: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(read(data, pos)?))
 }
 

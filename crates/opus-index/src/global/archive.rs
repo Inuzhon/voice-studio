@@ -14,16 +14,17 @@ use std::{
 
 #[derive(Deserialize)]
 pub(super) struct Entry {
-    hash: String,
-    start: u64,
-    real: u64,
+    pub(super) hash: String,
+    pub(super) start: u64,
+    pub(super) real: u64,
+    pub(super) name32: Option<String>,
     stored: u64,
     cipher: bool,
     kind: String,
 }
 
 impl Entry {
-    fn check(&self, len: u64, kind: &str) -> Result<()> {
+    pub(super) fn check(&self, len: u64, kind: &str) -> Result<()> {
         ensure!(
             !self.cipher
                 && self.kind == kind
@@ -213,6 +214,7 @@ mod tests {
     fn archive_spans_require_plain_bounded_data() {
         let mut entry = Entry {
             hash: "test".into(),
+            name32: None,
             start: 100,
             real: 17,
             stored: 32,

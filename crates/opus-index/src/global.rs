@@ -1,4 +1,5 @@
 //! Offline all-dialogue index. Never touches the replacement manifest.
+pub(crate) mod ambient;
 mod archive;
 use crate::{Config, Line, lines, subdir};
 use anyhow::{Context, Result, ensure};
@@ -58,8 +59,13 @@ fn sources(c: &Config) -> Result<Value> {
 }
 
 fn current(index: &Path, report: &Path, stamp: &Value) -> Result<()> {
+    validated(index, report, stamp).map(drop)
+}
+
+fn validated(index: &Path, report: &Path, stamp: &Value) -> Result<(Vec<u8>, Vec<u8>)> {
     ensure!(report.metadata()?.len() <= 32 * 1024 * 1024);
-    let r: Value = serde_json::from_slice(&fs::read(report)?)?;
+    let raw = fs::read(report)?;
+    let r: Value = serde_json::from_slice(&raw)?;
     ensure!(r["version"] == VERSION && r["sources"] == *stamp);
     let anchors = r["anchors"].as_u64().context("Нет числа записей")?;
     ensure!(
@@ -78,7 +84,7 @@ fn current(index: &Path, report: &Path, stamp: &Value) -> Result<()> {
     let digest = blake3::hash(&bytes[HEADER..]);
     ensure!(&bytes[16..HEADER] == digest.as_bytes() && r["hash"] == digest.to_hex().as_str());
     eprintln!("Глобальный индекс актуален · реплик {covered} · пар {anchors}");
-    Ok(())
+    Ok((bytes, raw))
 }
 
 fn read_all(c: &Config, cache: &Path, stamp: &Value) -> Result<Vec<(Line, Stream)>> {
@@ -239,9 +245,7 @@ fn assemble(rows: &[(Line, Stream)]) -> Result<(Vec<u8>, Value)> {
     Ok((bytes, report))
 }
 
-pub(super) fn build(c: &Config, ensure_current: bool) -> Result<()> {
-    let start = Instant::now();
-    let cache = subdir(&c.out, "global-v1")?;
+fn build_lock(cache: &Path) -> Result<fs::File> {
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -250,12 +254,29 @@ pub(super) fn build(c: &Config, ensure_current: bool) -> Result<()> {
         .open(cache.join("build.lock"))?;
     lock.try_lock()
         .context("Уже идёт сборка глобального индекса")?;
+    Ok(lock)
+}
+
+pub(super) fn build(c: &Config, ensure_current: bool) -> Result<()> {
+    let start = Instant::now();
+    let cache = subdir(&c.out, "global-v1")?;
+    let _lock = build_lock(&cache)?;
     let live = subdir(&c.studio, "live")?;
     let index = live.join("global-v1.bin");
     let report = live.join("global-v1.json");
     let stamp = sources(c)?;
-    if ensure_current && current(&index, &report, &stamp).is_ok() {
-        return Ok(());
+    if ensure_current {
+        if current(&index, &report, &stamp).is_ok() {
+            return Ok(());
+        }
+        if report.metadata().is_ok_and(|m| m.len() <= 32 * 1024 * 1024)
+            && let Ok(r) = serde_json::from_slice::<Value>(&fs::read(&report)?)
+        {
+            ensure!(
+                !r["ambient"].is_object(),
+                "Расширенный индекс устарел или повреждён. Повтори --ambient, --chase-index и --install-chase-index либо явно выбери --global для перехода к сюжетному индексу"
+            );
+        }
     }
     let rows = read_all(c, &cache, &stamp)?;
     eprintln!("Реплик {} · проверяем уникальность пар", rows.len());
