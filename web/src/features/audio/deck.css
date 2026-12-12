@@ -1,0 +1,236 @@
+.audio-deck,
+.audio-takes {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.audio-deck {
+  padding: 10px 12px 12px;
+}
+.audio-controls,
+.audio-take-head,
+.audio-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.audio-play,
+.audio-icon,
+.audio-label,
+.audio-hint button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.audio-icon {
+  width: 26px;
+  height: 28px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.audio-icon:not(:disabled):hover,
+.audio-icon[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--raised);
+}
+.audio-play {
+  color: #181411;
+  background: var(--accent);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex: none;
+}
+.audio-play:hover:not(:disabled) {
+  filter: brightness(1.09);
+}
+.audio-deck button:disabled,
+.audio-takes button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.audio-spacer {
+  flex: 1;
+}
+.audio-clock {
+  font: 600 13px var(--mono);
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+}
+.audio-clock span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.audio-controls select {
+  width: auto;
+  min-width: 55px;
+  font: 12px var(--mono);
+  padding: 4px;
+  min-height: 28px;
+}
+.audio-cut {
+  font-size: 12px;
+}
+.audio-grid {
+  --controls: 114px;
+  --gutter: 32px;
+  position: relative;
+  margin-top: 8px;
+}
+.audio-ruler,
+.audio-overlay {
+  margin-left: var(--controls);
+  margin-right: var(--gutter);
+}
+.audio-ruler {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font: 10px var(--mono);
+  line-height: 20px;
+}
+.audio-lane {
+  display: grid;
+  grid-template-columns: var(--controls) minmax(0, 1fr) var(--gutter);
+  align-items: center;
+  margin-top: 3px;
+  border-radius: 8px;
+  height: 62px;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+.lane-A {
+  --lane: #62dace;
+}
+.lane-B {
+  --lane: var(--accent);
+}
+.audio-lane[data-active='true'] {
+  background: color-mix(in srgb, var(--lane) 5%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lane) 23%, transparent);
+}
+.audio-lane .audio-icon {
+  justify-self: center;
+}
+.audio-label {
+  color: var(--text);
+  font-size: 12px;
+  justify-content: flex-start;
+  text-align: left;
+  padding-left: 9px;
+  height: 100%;
+}
+.audio-label strong {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font: 600 12px var(--mono);
+  color: var(--lane);
+  background: color-mix(in srgb, var(--lane) 14%, transparent);
+  border-radius: 5px;
+}
+.audio-lane[data-active='true'] .audio-label strong,
+.audio-label:hover:not(:disabled) strong {
+  background: var(--lane);
+  color: #171717;
+}
+.audio-label small {
+  display: block;
+  color: var(--muted);
+  font: 10px var(--mono);
+  margin-top: 4px;
+}
+.audio-track {
+  position: relative;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(to right, #ffffff0d 1px, transparent 1px) left/12.5%;
+}
+.audio-wave,
+.audio-seek,
+.audio-hint,
+.audio-overlay {
+  position: absolute;
+  inset: 0;
+}
+.audio-wave {
+  width: 100%;
+  height: 100%;
+  color: var(--lane);
+  display: block;
+  pointer-events: none;
+}
+.audio-track:focus-within {
+  outline: 1px solid var(--lane);
+}
+.audio-seek {
+  cursor: crosshair;
+  opacity: 0;
+  touch-action: none;
+  width: 100%;
+  margin: 0;
+  height: 100%;
+}
+.audio-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  background: var(--bg);
+  inset: 1px;
+}
+.audio-overlay {
+  top: 22px;
+  pointer-events: none;
+}
+.audio-overlay i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #fff;
+  box-shadow: 0 0 4px #0008;
+}
+.audio-overlay i:before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -3px;
+  border: solid transparent;
+  border-width: 6px 3.5px 0;
+  border-top-color: white;
+}
+@container (max-width:465px) {
+  .audio-grid {
+    --controls: 40px;
+  }
+  .audio-cut span,
+  .audio-label span,
+  .audio-clock span {
+    display: none;
+  }
+  .audio-controls {
+    gap: 4px;
+  }
+  .audio-clock {
+    font-size: 11px;
+  }
+}
+@container (max-width:320px) {
+  .audio-controls > .audio-icon {
+    display: none;
+  }
+}

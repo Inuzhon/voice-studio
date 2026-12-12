@@ -1,0 +1,71 @@
+.cut-editor {
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+}
+.cut-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cut-bar label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.cut-bar label.cut-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-direction: row;
+}
+.cut-bar input[type='checkbox'] {
+  width: 15px;
+  accent-color: var(--accent);
+}
+.cut-bar input,
+.cut-bar select {
+  width: auto;
+  min-width: 0;
+}
+.cut-bar input[type='number'] {
+  display: block;
+  width: 100px;
+}
+.cut-wave {
+  height: 74px;
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+  position: relative;
+  cursor: crosshair;
+  touch-action: none;
+  margin-top: 8px;
+  --lane: var(--accent);
+}
+.cut-wave i {
+  display: block;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #ffb92920;
+  border-inline: 1px solid var(--accent);
+  pointer-events: none;
+}
+.cut-insert {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cut-insert summary {
+  margin: 8px 0;
+  cursor: pointer;
+}
+.cut-insert + .cut-region .cut-wave {
+  --lane: #62dace;
+}
