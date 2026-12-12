@@ -9,6 +9,7 @@ target/
 *.log
 .env
 .env.*
+!/.env.example
 *.key
 *.pem
 *.pfx

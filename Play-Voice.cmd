@@ -1,12 +1,27 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-set "ENGINE_DIR=%~dp0..\victory-src"
+if exist "%~dp0.env" for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%~dp0.env") do (
+  if /i "%%A"=="VICTORY_SRC_DIR" if not defined VICTORY_SRC_DIR set "VICTORY_SRC_DIR=%%~B"
+)
+if not defined VICTORY_SRC_DIR (
+  echo Set VICTORY_SRC_DIR in .env next to Play-Voice.cmd. See .env.example. 1>&2
+  exit /b 2
+)
+pushd "%~dp0" || exit /b 2
+for %%D in ("%VICTORY_SRC_DIR%") do set "ENGINE_DIR=%%~fD"
+popd
+if not exist "%ENGINE_DIR%\Load-LocalEnv.cmd" (
+  echo Check VICTORY_SRC_DIR in .env. 1>&2
+  exit /b 2
+)
 call "%ENGINE_DIR%\Load-LocalEnv.cmd"
 if not defined VICTORY_BENCH_CACHE_ROOT (
   echo Missing VICTORY_BENCH_CACHE_ROOT in the engine .env 1>&2
   exit /b 2
 )
+pushd "%ENGINE_DIR%" || exit /b 2
 for %%D in ("%VICTORY_BENCH_CACHE_ROOT%") do set "VICTORY_VOICE_DIR=%%~fD\voice-studio\live"
+popd
 if not exist "%ENGINE_DIR%\target\voice\victory.exe" (
   echo Build the voice profile first. See docs\live.md. 1>&2
   exit /b 2

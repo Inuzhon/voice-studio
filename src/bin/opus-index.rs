@@ -22,39 +22,15 @@ struct Config {
 }
 impl Config {
     fn load() -> Result<Self> {
-        let cwd = std::env::current_dir()?;
-        let exe = std::env::current_exe()?;
-        let base = exe
-            .ancestors()
-            .skip(1)
-            .chain(cwd.ancestors())
-            .chain(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors())
-            .find(|p| p.join("victory-src/.env").is_file())
-            .context("Не найден victory-src/.env")?;
-        let root = base.join("victory-src");
-        let text = fs::read_to_string(root.join(".env"))?;
-        let setting = |key: &str| -> Result<PathBuf> {
-            let v = std::env::var(key)
-                .ok()
-                .or_else(|| {
-                    text.lines()
-                        .filter_map(|s| s.split_once('='))
-                        .find(|(k, _)| k.trim() == key)
-                        .map(|(_, v)| v.trim().trim_matches('"').to_owned())
-                })
-                .with_context(|| format!("Укажи {key}"))?;
-            Ok(root.join(v))
-        };
-        let bench = setting("VICTORY_BENCH_CACHE_ROOT")?;
-        let game = setting("VICTORY_GAME_DIR")?;
+        let voice_studio::paths::Paths {
+            bench,
+            game,
+            index,
+            cli,
+            ..
+        } = voice_studio::paths::Paths::load()?;
         let studio = bench.join("voice-studio");
         let out = studio.join("opuscatalog");
-        let index = std::env::var_os("VOICE_INDEX")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| bench.join("voice-studio/voices.tsv"));
-        let cli = std::env::var_os("OPENRAGE_CLI")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| base.join("tools/openrage-cli.exe"));
         ensure!(
             bench.is_dir()
                 && game.join("game_scarlett_master.exe").is_file()

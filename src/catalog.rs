@@ -15,38 +15,18 @@ pub struct Config {
 }
 impl Config {
     pub fn load() -> Result<Self> {
-        let here = std::env::current_dir()?;
-        let base = here
-            .ancestors()
-            .chain(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors())
-            .find(|p| p.join("victory-src/.env").is_file())
-            .context("Запусти из каталога рядом с victory-src/.env")?;
-        let engine = base.join("victory-src");
-        let env = fs::read_to_string(engine.join(".env"))?;
-        let setting = |key: &str| -> Result<PathBuf> {
-            let v = std::env::var(key)
-                .ok()
-                .or_else(|| {
-                    env.lines()
-                        .filter_map(|s| s.split_once('='))
-                        .find(|(k, _)| k.trim() == key)
-                        .map(|(_, v)| v.trim().trim_matches('"').to_owned())
-                })
-                .with_context(|| format!("Укажи {key} в victory-src/.env"))?;
-            let p = PathBuf::from(v);
-            Ok(if p.is_absolute() { p } else { engine.join(p) })
-        };
-        let bench = setting("VICTORY_BENCH_CACHE_ROOT")?;
-        let game = setting("VICTORY_GAME_DIR")?;
+        let voice_studio::paths::Paths {
+            engine,
+            bench,
+            game,
+            index,
+            cli,
+        } = voice_studio::paths::Paths::load()?;
         ensure!(
             bench.is_dir() && game.join("game_scarlett_master.exe").is_file(),
             "Проверь пути к игре и каталогу замеров"
         );
         let root = bench.join("voice-studio");
-        let index = std::env::var_os("VOICE_INDEX")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| bench.join("voice-studio/voices.tsv"));
-        let cli=std::env::var_os("OPENRAGE_CLI").map(PathBuf::from).unwrap_or_else(||base.join("tools/openrage-cli.exe"));
         let victory = engine.join("target/release/victory.exe");
         ensure!(cli.is_file(), "Укажи OPENRAGE_CLI");
         ensure!(

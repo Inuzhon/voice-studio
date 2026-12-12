@@ -117,19 +117,18 @@ fn extract_actor(root: &Path, tools: &Tools, index: &str, actor: &str) -> Result
     Ok(())
 }
 fn main() -> Result<()> {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let env = fs::read_to_string(base.join("victory-src/.env"))?;
-    let setting = |k: &str| -> Result<PathBuf> {
-        let path = env
-            .lines()
-            .find_map(|s| s.strip_prefix(k))
-            .context("missing setting")?
-            .trim()
-            .trim_matches('"');
-        Ok(base.join("victory-src").join(path))
+    let voice_studio::paths::Paths {
+        bench,
+        game,
+        index,
+        cli,
+        ..
+    } = voice_studio::paths::Paths::load()?;
+    let tools = Tools {
+        game,
+        cli,
+        victory: PathBuf::new(),
     };
-    let bench = setting("VICTORY_BENCH_CACHE_ROOT=")?;
-    let tools=Tools{game:setting("VICTORY_GAME_DIR=")?,cli:base.join("tools/openrage-cli.exe"),victory:PathBuf::new()};
     let studio = bench.join("voice-studio");
     let root = studio.join("cast100/sources");
     ensure!(
@@ -148,7 +147,7 @@ fn main() -> Result<()> {
                 .all(|x| x.len() == 5 && x.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
     );
     if mode == "extract" {
-        let index = fs::read_to_string(bench.join("voice-studio/voices.tsv"))?;
+        let index = fs::read_to_string(index)?;
         for actor in actors {
             extract_actor(&root, &tools, &index, &actor)?
         }
