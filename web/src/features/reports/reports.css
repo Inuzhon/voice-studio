@@ -1,0 +1,89 @@
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+}
+.report-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.report article {
+  display: grid;
+  gap: 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.report small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.report .good {
+  color: var(--good);
+}
+.report strong {
+  font-size: 15px;
+}
+.report .btn[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.report-filter input[type='search'] {
+  flex: 1;
+  min-width: 140px;
+}
+.report-filter label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.report-filter input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+.report-table {
+  overflow: auto;
+}
+.report table {
+  border-collapse: collapse;
+  white-space: nowrap;
+  min-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.report th,
+.report td {
+  padding: 7px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.report th:first-child,
+.report td:first-child {
+  text-align: left;
+}
+.report th {
+  font-weight: 500;
+  color: var(--muted);
+}
+.report summary {
+  cursor: pointer;
+}
+.report-player {
+  position: sticky;
+  bottom: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+  box-shadow: 0 6px 26px #0005;
+}
+.report-player audio {
+  display: block;
+  width: 100%;
+  height: 34px;
+  margin-top: 8px;
+}

@@ -1,0 +1,243 @@
+.gen {
+  font-size: 13px;
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.43;
+  overflow-wrap: anywhere;
+}
+.gen-panel {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--panel);
+  overflow: hidden;
+}
+.gen-body {
+  padding: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.gen .btn {
+  min-width: 0;
+  gap: 6px;
+  justify-content: center;
+  white-space: normal;
+  line-height: 1.3;
+}
+.gen svg {
+  flex-shrink: 0;
+}
+.gen small,
+.gen .muted {
+  font-size: 12px;
+  color: var(--muted);
+}
+.gen .warn {
+  color: var(--accent);
+}
+.gen .good {
+  color: var(--good);
+}
+.gen-between,
+.gen-inline,
+.gen-heading strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gen-between {
+  justify-content: space-between;
+}
+.gen-inline {
+  gap: 6px;
+}
+.gen-inline > input,
+.gen-inline > select {
+  min-width: 0;
+  flex: 1;
+}
+.gen-inline > .btn {
+  flex-shrink: 0;
+}
+.gen-inline > .btn:first-child {
+  flex: 1;
+}
+.gen-heading {
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.gen-heading span {
+  font-size: 11px;
+}
+.gen-stack,
+.gen-card,
+.gen-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.gen-stack > * {
+  flex-shrink: 0;
+}
+.gen-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  gap: 8px;
+}
+.gen-list {
+  max-height: 38vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 4px;
+}
+.gen-grid,
+.gen-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+.gen-actions {
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.gen-actions button {
+  min-height: 38px;
+}
+.gen label:not(.gen-check) {
+  display: grid;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 0;
+}
+.gen label + .gen-inline {
+  margin-top: 5px;
+}
+.gen :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 9px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 400;
+}
+.gen select {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gen textarea {
+  resize: vertical;
+  min-height: 55px;
+}
+.gen :is(input, textarea, select):focus-visible {
+  outline: 1px solid var(--accent);
+}
+.gen :is(input, progress) {
+  accent-color: var(--accent);
+}
+.gen :is(progress, audio) {
+  width: 100%;
+}
+.gen audio {
+  height: 36px;
+}
+.gen-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gen-check input {
+  flex-shrink: 0;
+  height: 14px;
+  width: 14px;
+  margin: 0;
+}
+.gen-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.gen-chips button {
+  border: 1px solid var(--line);
+  color: var(--muted);
+  border-radius: 20px;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  background: transparent;
+}
+.gen-chips button:hover,
+.gen-chips button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.gen-fold {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.gen-fold summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 12px;
+}
+.gen-fold summary:after {
+  content: '+';
+  margin-left: auto;
+}
+.gen-fold[open] summary {
+  margin-bottom: 10px;
+}
+.gen-fold[open] summary:after {
+  content: '−';
+}
+.gen-bare {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.gen-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 6px;
+}
+.gen-line:has(:checked),
+.gen-line:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.gen-grow {
+  min-width: 0;
+  flex: 1;
+}
+.gen-grow > * {
+  display: block;
+}
+@media (max-width: 600px) {
+  .gen-inline,
+  .gen-line {
+    flex-wrap: wrap;
+  }
+  .gen-list {
+    max-height: 34vh;
+  }
+}
