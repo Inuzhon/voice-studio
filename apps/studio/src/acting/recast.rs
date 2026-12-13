@@ -8,6 +8,7 @@ use std::path::Path;
 use voice_core::audio;
 use voice_live::{Route, TABLE_BYTES, Table, atomic, bounded, index, wav};
 use voice_speech::asr;
+mod base;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -173,7 +174,8 @@ pub(super) fn run(
     let acting = st.config.root.join("acting").canonicalize()?;
     ensure!(dir.canonicalize()? == acting.join(dir.file_name().context("Нет имени выпуска")?));
     let live = police_pack::live_path(st)?;
-    let (mut table, revision) = Table::load(&live)?;
+    let (current, revision) = Table::load(&live)?;
+    let (mut table, source, pin) = base::open(dir, &live, current, &revision, stream)?;
     let mut cast = BTreeMap::new();
     let backup = dir.join("backup");
     ensure!(
@@ -355,7 +357,7 @@ pub(super) fn run(
             .into_iter()
             .partition(|route| ids.contains(&route.id));
         table.entries = original;
-        pack.table(&table, &live)?;
+        pack.table(&table, &source)?;
         let sources: BTreeMap<_, _> = files.into_iter().map(|(p, h)| (h, p)).collect();
         for r in extra {
             let src = sources
@@ -363,6 +365,7 @@ pub(super) fn run(
                 .context("Нет WAV")?;
             pack.append(&r, Some(src))?;
         }
+        ensure!(base::pin(dir)? == pin, "Сменилась основа выпуска");
         ensure!(
             Table::load(&live)?.1 == revision && bounded(&choice_file, 8 << 20)? == input,
             "Выпуск изменился"
