@@ -192,7 +192,9 @@ impl Plan {
                 self.book.entries.last_mut().unwrap()
             };
             self.added += 1;
-            route.story_resume(true);
+            if row.kind == "story" {
+                route.story_resume(true);
+            }
             route
         };
         let file = local(work.join(format!("listen/{id}.wav")))?;

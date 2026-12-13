@@ -136,7 +136,7 @@ fn preserve_first_trial_and_concurrent_additions_and_reject_stale_base() -> Resu
     let marker = digest(&last.join("current.json"))?;
     assert!(build(&root, "golden", Mode::Write(run)).is_err());
     let mut duplicate = route(1, None);
-    duplicate.id = reply;
+    duplicate.id = reply.clone();
     save(&op, &duplicate)?;
     assert!(build(&root, "golden", Mode::Check).is_err());
 
@@ -147,6 +147,11 @@ fn preserve_first_trial_and_concurrent_additions_and_reject_stale_base() -> Resu
     let second_work = studio.join("acting").join(second);
     let second_pack = root.join("voice-retake-trials").join(second_run);
     let fix2 = take(&second_work, 700, Some(&takeover))?;
+    let radio = take(&second_work, 800, Some(&reply))?;
+    save(
+        &second_work.join(format!("routes/{reply}.json")),
+        &route(3, None),
+    )?;
     let binding = second_work.join("session.json");
     save(
         &binding,
@@ -156,7 +161,8 @@ fn preserve_first_trial_and_concurrent_additions_and_reject_stale_base() -> Resu
         &second_work.join("results.json"),
         &json!({
             "version":1,"base":base,"run":second_run,"rows":[
-                {"id":takeover,"kind":"story","previous":old,"hash":fix2,"status":"ready","speed":1.1,"afterLossMs":0}
+                {"id":takeover,"kind":"story","previous":old,"hash":fix2,"status":"ready","speed":1.1,"afterLossMs":0},
+                {"id":reply,"kind":"radio","previous":null,"hash":radio,"status":"ready","speed":1.0,"afterLossMs":0}
             ]
         }),
     )?;
@@ -170,6 +176,8 @@ fn preserve_first_trial_and_concurrent_additions_and_reject_stale_base() -> Resu
     build(&root, second, Mode::Check)?;
     assert!(build(&root, second, Mode::Write(run)).is_err());
     build(&root, second, Mode::Write(second_run))?;
+    let second_routes: Table = serde_json::from_slice(&fs::read(second_pack.join("routes.json"))?)?;
+    assert!(!second_routes.entries[2].scene && !second_routes.entries[2].standalone);
     assert!(second_pack.join(format!("takes/{fix2}.wav")).is_file());
     assert!(
         !second_pack
