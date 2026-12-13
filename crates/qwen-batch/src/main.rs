@@ -480,17 +480,87 @@ fn draft_bounds() {
     assert!(queued(row.repeat(17).as_bytes()).is_err());
 }
 
+// The studio owns the scripts and the approval state. Keep the model warm
+// across small, independently recoverable groups, on CPU unless explicitly selected.
+fn retakes(root: &Path, dir: &Path, variant: Variant) -> Result<()> {
+    let mut input = String::new();
+    std::io::stdin()
+        .lock()
+        .take(2_097_153)
+        .read_to_string(&mut input)?;
+    ensure!(input.len() <= 2_097_152 && dir.is_absolute() && dir.is_dir());
+    let mut rows = vec![];
+    let mut names = HashSet::new();
+    for line in input.lines() {
+        let (key, rest) = line.split_once('\t').context("Нет номера записи")?;
+        ensure!(
+            key.len() <= 80
+                && !key.is_empty()
+                && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                && names.insert(key)
+        );
+        let dest = dir.join(format!("{key}.wav"));
+        ensure!(!dest.try_exists()?);
+        let (row, seed) = queued(rest.as_bytes())?.pop().context("Нет задания")?;
+        check_reference(&row.wav)?;
+        rows.push((row, seed, dest));
+    }
+    ensure!((1..=1000).contains(&rows.len()) && fs2::available_space(dir)? > 1_500_000_000);
+    let _lock = single_lock(root)?;
+    memory(if variant.large { 18 } else { 10 })?;
+    Python::attach(|py| -> Result<()> {
+        let mut engine =
+            guarded(|| Engine::load(py, root, variant)).inspect_err(|e| e.print(py))?;
+        if !variant.cuda {
+            engine.torch.call_method1("set_num_threads", (3,))?;
+        }
+        let mut count = 0;
+        for batch in rows.chunks(if variant.cuda { 4 } else { 8 }) {
+            if dir.join("stop").is_file() {
+                break;
+            }
+            memory(3)?;
+            let tmp = tempfile::tempdir_in(dir)?;
+            let start = Instant::now();
+            let group = batch.iter().map(|(r, _, _)| r).collect::<Vec<_>>();
+            guarded(|| engine.generate(&group, &group, batch[0].1, false, tmp.path()))
+                .inspect_err(|e| e.print(py))?;
+            for (i, (_, _, dest)) in batch.iter().enumerate() {
+                if let Err(e) = publish(&tmp.path().join(format!("{i}.wav")), dest) {
+                    eprintln!("Отклонён WAV {i}: {e}");
+                }
+                count += 1;
+            }
+            println!(
+                "{count}/{} · {} мс",
+                rows.len(),
+                start.elapsed().as_millis()
+            );
+        }
+        Ok(())
+    })
+}
+
 fn main() -> Result<()> {
     let a: Vec<_> = std::env::args().skip(1).collect();
     let queue = a.get(1).is_some_and(|s| s == "--draft-17-cuda");
-    let single_mode = a
+    let retake = a
         .get(1)
-        .and_then(|s| Variant::single(if queue { "--single-17-cuda" } else { s }));
+        .is_some_and(|s| matches!(s.as_str(), "--retake-cpu" | "--retake-17-cuda"));
+    let single_mode = a.get(1).and_then(|s| {
+        Variant::single(if queue || s == "--retake-17-cuda" {
+            "--single-17-cuda"
+        } else if retake {
+            "--single"
+        } else {
+            s
+        })
+    });
     let is_single = single_mode.is_some();
     let variant = single_mode.unwrap_or_default();
     ensure!(
         !a.is_empty()
-            && ((is_single && a.len() == if queue { 3 } else { 5 })
+            && ((is_single && a.len() == if queue || retake { 3 } else { 5 })
                 || a[1..]
                     .iter()
                     .all(|s| ["--dry-run", "--first", "--fixed"].contains(&s.as_str()))),
@@ -524,6 +594,9 @@ fn main() -> Result<()> {
             && std::env::var("HF_HUB_OFFLINE").as_deref() == Ok("1"),
         "Check CUDA_VISIBLE_DEVICES and HF_HUB_OFFLINE"
     );
+    if retake {
+        return retakes(&root, Path::new(&a[2]), variant);
+    }
     if queue {
         return drafts(&root, Path::new(&a[2]), variant);
     }
