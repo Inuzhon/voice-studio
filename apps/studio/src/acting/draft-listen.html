@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qwen 1.7B · Прослушивание</title>
+<style>
+:root{color-scheme:dark;--muted:#acb9c9;--green:#66dfbe;--border:#364250}
+body{margin:auto;max-width:1180px;padding:24px;background:#12161c;color:#ecf0f5;font:15px/1.5 system-ui}
+h1{font-size:26px;margin:0}p,small,#counter{color:var(--muted)}
+header{position:sticky;top:0;background:#12161cfa;border-bottom:1px solid var(--border);padding:10px 0}
+nav,aside{display:flex;flex-wrap:wrap;align-items:center;gap:8px}nav+nav{margin-top:8px}
+input,button,select{font:inherit;background:#25303d;color:inherit;border:1px solid var(--border);padding:6px 12px;border-radius:8px;max-width:100%}
+input{flex:1;min-width:160px}button:hover,button.on{color:var(--green);border-color:currentColor}button{cursor:pointer}button:disabled{opacity:.42;cursor:default}
+audio{height:36px;width:min(100%,395px)}article{border-bottom:1px solid var(--border);display:grid;grid-template-columns:162px 1fr 315px;gap:18px;padding:16px 0}article>div{overflow-wrap:anywhere}aside{align-content:center}strong{color:#f4c278}.pass,#now{color:var(--green)}#now{font-size:13px;overflow-wrap:anywhere}
+label{width:100%;color:var(--green);cursor:pointer}label input{min-width:0;accent-color:var(--green)}
+@media(max-width:850px){article{grid-template-columns:1fr;gap:6px}header{position:static}body{padding:14px}}
+</style>
+<h1>Qwen3-TTS 1.7B · Русские пробы</h1>
+<p id="info"></p>
+<header>
+<nav><select id="state" aria-label="Результат"></select><select id="duration" aria-label="Длина оригинала"><option value="0">Любая длина</option><option value="1">До 2 секунд</option><option value="2">2–5 секунд</option><option value="3">От 5 секунд</option></select><input id="q" placeholder="Текст или название сцены"><button id="export" disabled>Скачать approved.tsv</button></nav>
+<nav><button id="prev">←</button><span id="counter"></span><button id="next">→</button><audio controls id="player"></audio><span id="now"></span></nav>
+</header>
+<main id="list"></main>
+<p>Баллы тембра показывают косинус сходства WeSpeaker × 100. Время указано для оригинала и пробы. Для выпуска прослушай подогнанную дорожку и отметь подходящие варианты. Файл approved.tsv содержит выбранные идентификаторы и контрольные суммы. Сохрани его рядом с этой страницей. Экспорт списка ничего не подключает к игре.</p>
+<script>
+const data=__ROWS__;
+const el=id=>document.getElementById(id);
+const labels={pass:'К прослушиванию',words:'Слова',voice:'Тембр или длина',pace:'Темп',length:'Длина',signal:'Сигнал',source:'Исходник'};
+const approved=new Map(), listened=new Set(), player=el('player');
+let page=0,active=null;
+function tally(){el('export').disabled=!approved.size;el('export').textContent='Скачать approved.tsv · '+approved.size}
+function node(p,t,v,c=''){const e=document.createElement(t);e.textContent=v;e.className=c;p.append(e);return e}
+function grade(v){return v?Math.round(v.cosine*1000)/10:'—'}
+function render(){
+  const state=el('state').value, q=el('q').value.trim().toLowerCase(),duration=+el('duration').value;
+  const rows=data.filter(r=>(!state||state===r.reason||state==='picked'&&approved.has(r.id))&&(!duration||duration===(r.ms<2000?1:r.ms<5000?2:3))&&[r.label,r.text,r.before,r.after].join(' ').toLowerCase().includes(q));
+  const i=page*24;
+  el('list').replaceChildren();el('prev').disabled=!page;el('next').disabled=i+24>=rows.length;
+  el('counter').textContent=rows.length?(i+1)+'–'+Math.min(i+24,rows.length)+' из '+rows.length:'Нет совпадений';
+  for(const r of rows.slice(i,i+24)){
+    const card=node(el('list'),'article',''),tag=node(card,'div',''),body=node(card,'div',''),controls=node(card,'aside','');
+    node(tag,'strong',labels[r.reason]||r.reason,r.ok?'pass':'');
+    node(tag,'div',(r.ms/1000).toFixed(2)+' → '+(r.raw_ms/1000).toFixed(2)+' с');
+    node(tag,'small','Тембр '+grade(r.raw_similarity)+(r.similarity?' → '+grade(r.similarity):''));
+    node(body,'small',r.label);node(body,'div',r.text);node(body,'small','GigaAM · '+(r.after||r.before||'нет данных'));
+    const box=document.createElement('input');box.type='checkbox';box.checked=approved.has(r.id);box.disabled=!listened.has(r.id);
+    for(const [name,path] of [['Оригинал','../../../clips/'+r.id+'/original.wav'],['Qwen',r.key+'.wav'],['Подгонка',r.hash?'listen/'+r.id+'.wav':null]]){
+      if(!path)continue;
+      const b=node(controls,'button',name);
+      b.onclick=()=>{if(active)active.className='';active=b;b.className='on';player.src=path;el('now').textContent=r.label+' · '+name;
+        player.onended=()=>{if(name==='Подгонка'&&r.ok){listened.add(r.id);box.disabled=false;const current=el('a-'+r.id);if(current)current.disabled=false}};
+        player.play().catch(()=>{el('now').textContent='Не удалось открыть запись'});
+      };
+    }
+    if(r.ok){
+      const label=node(controls,'label','');box.id='a-'+r.id;label.append(box,' Одобрить после прослушивания');
+      box.onchange=()=>{if(box.checked&&listened.has(r.id))approved.set(r.id,r.hash);else approved.delete(r.id);tally();if(state==='picked'){page=0;render()}};
+    }
+  }
+}
+el('info').textContent='Записей '+data.length+' · GigaAM точно распознал '+data.filter(r=>r.exact_raw).length+' · Прошли все проверки '+data.filter(r=>r.ok).length;
+el('state').append(new Option('Все результаты',''),new Option('Отмеченные','picked'));
+for(const [k,v] of Object.entries(labels)){let n=data.filter(r=>r.reason===k).length;if(n)el('state').append(new Option(v+' · '+n,k))}
+for(const id of ['q','duration','state'])el(id).oninput=()=>{page=0;render()};
+el('prev').onclick=()=>{page--;render();scrollTo(0,0)};el('next').onclick=()=>{page++;render();scrollTo(0,0)};
+el('export').onclick=()=>{
+ const link=document.createElement('a');link.download='approved.tsv';link.href=URL.createObjectURL(new Blob(['id\thash\n',...[...approved].map(([id,h])=>id+'\t'+h+'\n')],{type:'text/tab-separated-values'}));
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000);
+};render();
+</script></html>

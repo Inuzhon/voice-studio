@@ -14,6 +14,7 @@ use std::{
     path::Path,
 };
 use voice_analysis::emotion::top;
+mod audit;
 mod batch;
 mod checked;
 mod drafts;
@@ -159,6 +160,11 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     {
         return checked::check(st, &dir);
     }
+    if let [cmd] = &args[1..]
+        && cmd == "draft-audit"
+    {
+        return audit::audit(st, &dir);
+    }
     let lock = fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -166,6 +172,7 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
+        [cmd, rest @ ..] if cmd == "stream-export" => checked::export(st, &dir, rest),
         [cmd, chapter] if cmd == "draft-queue" => drafts::queue(st, &dir, chapter.parse()?),
         [cmd] if cmd == "draft-list" => drafts::run(st, &dir, 0, false),
         [cmd, n] if cmd == "draft-prepare" => drafts::run(st, &dir, n.parse()?, false),
