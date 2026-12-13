@@ -26,7 +26,7 @@ pub(super) struct Metrics {
     pub original_range: Option<f64>,
     pub take_range: Option<f64>,
 }
-fn overlap(a: &Value, b: &Value) -> Result<f64> {
+pub(super) fn overlap(a: &Value, b: &Value) -> Result<f64> {
     let mut affinity = 0.;
     for (key, v) in a.as_object().context("Нет оценок")? {
         affinity += (v.as_f64().context("Нет вероятности")?

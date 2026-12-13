@@ -14,9 +14,9 @@ fn rms(s: &[i16]) -> f64 {
     (s.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / s.len().max(1) as f64).sqrt()
 }
 
-pub(super) fn windows(route: &Route, original: &[i16]) -> Vec<Span> {
+pub(super) fn repeats(route: &Route) -> Vec<Span> {
     let mut pos = 0usize;
-    let mut start = 0;
+    let len = route.samples as usize;
     let mut out = vec![];
     let mut packets = route.packets.as_slice();
     while let Some(p) = packets.first() {
@@ -24,16 +24,32 @@ pub(super) fn windows(route: &Route, original: &[i16]) -> Vec<Span> {
             .iter()
             .take_while(|x| x.hash == p.hash && x.frames == p.frames)
             .count();
-        let a = pos.saturating_sub(route.skip as usize).min(original.len());
+        let a = pos.saturating_sub(route.skip as usize).min(len);
         pos += p.frames as usize * n;
-        let b = pos.saturating_sub(route.skip as usize).min(original.len());
-        if n >= 3 && b - a >= 60 * MS && rms(&original[a..b]) < 80. {
-            if a > start + 100 * MS {
-                out.push(start..a);
-            }
-            start = b;
+        let b = pos.saturating_sub(route.skip as usize).min(len);
+        if n >= 3 && b - a >= 60 * MS {
+            out.push(a..b);
         }
         packets = &packets[n..];
+    }
+    out
+}
+
+pub(super) fn silence(route: &Route, original: &[i16]) -> Vec<Span> {
+    repeats(route)
+        .into_iter()
+        .filter(|s| s.end <= original.len() && rms(&original[s.clone()]) < 80.)
+        .collect()
+}
+
+pub(super) fn windows(route: &Route, original: &[i16]) -> Vec<Span> {
+    let mut start = 0;
+    let mut out = vec![];
+    for gap in silence(route, original) {
+        if gap.start > start + 100 * MS {
+            out.push(start..gap.start);
+        }
+        start = gap.end;
     }
     if original.len() > start + 100 * MS {
         out.push(start..original.len());
@@ -134,6 +150,18 @@ pub(super) fn plan(
     max: f64,
 ) -> Option<Vec<(Span, Span)>> {
     let cuts = word_cuts(pcm, words);
+    fit_cuts(pcm, &cuts, slots, max)
+}
+
+pub(super) fn fit_cuts(
+    pcm: &[i16],
+    cuts: &[usize],
+    slots: &[Span],
+    max: f64,
+) -> Option<Vec<(Span, Span)>> {
+    if cuts.len() < 2 || cuts.len() > 192 || slots.len() > 128 {
+        return None;
+    }
     let mut states = vec![(f64::INFINITY, vec![]); cuts.len()];
     states[0].0 = 0.;
     for slot in slots {

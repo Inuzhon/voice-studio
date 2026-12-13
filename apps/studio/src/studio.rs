@@ -15,6 +15,7 @@ use std::{
 use voice_core::archive;
 mod chapter;
 mod originals;
+mod pauses;
 mod speakers;
 #[cfg(test)]
 pub use voice_jobs::Job;
@@ -23,6 +24,7 @@ use voice_pipeline::{Cast, CastRequest, new_take};
 pub use voice_pipeline::{id, now};
 
 enum Action {
+    PauseSync,
     OriginalSpeech(voice_live::Originals),
     ImportPart(editor::Fragment, tempfile::TempPath),
     Fragment(editor::Fragment),
@@ -62,6 +64,7 @@ pub struct Studio {
     pub jobs: History,
     queue: Queue<Action>,
     original_lock: Mutex<()>,
+    pauses: pauses::Pauses,
 }
 impl Studio {
     pub fn new(config: Config) -> Result<Arc<Self>> {
@@ -101,6 +104,7 @@ impl Studio {
             jobs: queue.history(),
             queue,
             original_lock: Mutex::new(()),
+            pauses: pauses::Pauses::default(),
         });
         let Some(worker) = worker else {
             return Ok(studio);
@@ -226,7 +230,10 @@ impl Studio {
     fn enqueue(&self, line: &str, title: String, action: Action) -> Result<String> {
         let policy = Policy {
             priority: match &action {
-                Action::Chapter(_) | Action::Score { .. } | Action::Identify(_) => -1,
+                Action::Chapter(_)
+                | Action::Score { .. }
+                | Action::Identify(_)
+                | Action::PauseSync => -1,
                 Action::ImportPart(..) | Action::Fragment(_) | Action::Montage(_) => 1,
                 _ => 0,
             },
@@ -236,6 +243,7 @@ impl Studio {
                     | Action::Chapter(_)
                     | Action::Score { .. }
                     | Action::Identify(_)
+                    | Action::PauseSync
                     | Action::OriginalSpeech(_)
             ),
             recover_waiting: matches!(
@@ -408,6 +416,7 @@ impl Studio {
         let progress = |s: &str| self.queue.progress(&t.key, s);
         let root = &self.config.root;
         match t.action {
+            Action::PauseSync => self.run_pauses(&t.key, &progress),
             Action::OriginalSpeech(batch) => self.run_originals(&t.key, &batch),
             Action::Fragment(f) => f.generate(self, &t.line, &t.key, &progress, None),
             Action::ImportPart(f, path) => {

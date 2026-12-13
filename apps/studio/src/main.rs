@@ -87,6 +87,8 @@ fn api(
             live::api(st, author, v)
         }
         "sceneList" => Ok(st.library.lock().unwrap().scenes()),
+        "pauses" => st.pause_report(v),
+        "pauseRun" if author.owner() => Ok(json!(st.queue_pauses()?)),
         "review" | "save" => team::write(st, author, v, access.enabled),
         "feed" => team::feed(st, v),
         "changes" => {
@@ -515,6 +517,9 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
         (serde_json::from_slice(&body)?, None)
     };
     team::allow(&author, &v)?;
+    if v["op"] == "pauseAudio" {
+        return Ok(("audio/wav", st.pause_audio(&v)?));
+    }
     if v["op"] == "sceneAudio" {
         return Ok(("audio/wav", live::library::clip(st, arg(&v, "id")?)?));
     }
@@ -662,6 +667,14 @@ fn main() -> Result<()> {
     }
     let config = Config::load()?;
     voice_live::configure_engine(&config.tools.inspector)?;
+    if std::env::args().nth(1).as_deref() == Some("--pause-sync") {
+        let st = Studio::for_cli(config)?;
+        return match std::env::args().skip(2).collect::<Vec<_>>().as_slice() {
+            [] => acting::sync::run(&st, &|msg| println!("{msg}"), &|| false),
+            [flag] if flag == "--cache" => acting::sync::cache(&st),
+            _ => bail!("--pause-sync [--cache]"),
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("--chase") {
         return chase::run(config, &std::env::args().skip(2).collect::<Vec<_>>());
     }

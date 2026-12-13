@@ -25,6 +25,7 @@ mod police_pack;
 mod recast;
 mod report;
 mod story;
+pub(crate) mod sync;
 mod wave;
 use batch::{plan, render};
 use police_pack::Scope::{Police, Story};
