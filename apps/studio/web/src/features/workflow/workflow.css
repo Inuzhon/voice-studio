@@ -200,6 +200,62 @@
 .wf .miss-row {
   flex-shrink: 0;
 }
+.wf .miss-row[data-checked='true'] {
+  border-color: var(--accent);
+}
+.miss-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.miss-body > :last-child {
+  flex: 1;
+}
+.miss-select {
+  padding: 4px 3px 8px;
+  cursor: pointer;
+}
+.miss-select input {
+  width: 15px;
+  height: 15px;
+}
+.miss-batch {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.miss-batch small {
+  width: 100%;
+}
+.miss-row .miss-hide {
+  margin-left: auto;
+  color: var(--muted);
+}
+.miss-row .miss-hide:hover,
+.wf .miss-undo {
+  color: var(--accent);
+}
+@media (min-width: 360px) and (max-width: 545px) {
+  .miss-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .miss-totals > div {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px;
+  }
+  .miss-totals strong {
+    font-size: 15px;
+  }
+  .miss-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+}
 .miss-row .mono {
   overflow-wrap: anywhere;
 }

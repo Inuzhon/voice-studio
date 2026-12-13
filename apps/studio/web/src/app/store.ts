@@ -74,16 +74,16 @@ export const useStudio = create<Studio>((set, get) => {
         !loading && search({}, offset),
       ])
     },
-    async hide(hidden) {
-      const id = get().row?.id
+    async hide(hidden, lineId) {
+      const id = lineId ?? get().row?.id
       if (!id) return
-      await get().save()
+      if (get().row?.id === id) await get().save()
       await api<boolean>('hide', { id, hidden })
-      await get().reload()
+      if (get().row?.id === id && !get().dirty && !get().entry?.conflict) await get().reload()
       const { filters, offset } = get()
       // Hiding and restoring both remove the line from the corresponding list.
-      if (hidden !== (filters.filter === 'hidden') && !get().loading)
-        await get().search({}, offset, id, 'first')
+      if (!get().loading && (lineId || hidden !== (filters.filter === 'hidden')))
+        await get().search({}, offset, lineId ? '' : id, lineId ? undefined : 'first')
       notice(hidden ? 'Реплика скрыта из каталога и журнала пропусков' : 'Реплика снова в каталоге')
     },
     async poll() {

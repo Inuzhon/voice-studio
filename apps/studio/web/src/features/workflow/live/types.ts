@@ -44,6 +44,7 @@ export interface LiveStatus extends GameEvents {
   selected: string | null
 }
 export interface MissLog {
+  selection?: Record<string, { pick: boolean; recognize: boolean } | null>
   selected: number
   discovery?: string
   sessions: Array<{ pid: number; session_ms: number; total: number; at_ms: number }>
@@ -66,6 +67,7 @@ export interface MissLog {
     speaker?: string
     en?: string
     playable?: boolean
+    recognition?: 'available' | 'pending'
     label?: string
     text?: string
   }>

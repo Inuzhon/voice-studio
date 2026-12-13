@@ -41,7 +41,7 @@ export interface Studio {
   refresh: () => Promise<void>
   select: (id: string) => Promise<void>
   reload: () => Promise<void>
-  hide: (hidden: boolean) => Promise<void>
+  hide: (hidden: boolean, lineId?: string) => Promise<void>
   search: (
     filters?: Partial<Filters>,
     offset?: number,

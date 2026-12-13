@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ChevronLeft, ChevronRight, Play, Square, Check, Plus } from 'lucide-react'
+import {
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Play,
+  Square,
+  Check,
+  Plus,
+  EyeOff,
+  Undo2,
+} from 'lucide-react'
 import { useSample } from '@/features/generation/hooks'
 import { useStudio, notice } from '@/app/store'
 import { api } from '@/shared/api'
 import { useQuery } from '../shared/useQuery'
 import { goToLine, timestamp, useTask } from '../shared/useTask'
 import type { GameEvents, MissLog } from './types'
+import { BatchBar, BatchProgress, PageCheck, useMissSelection } from './MissSelection'
 
 const groups: Record<string, string> = {
   police: 'Вся полиция открытого мира',
@@ -38,7 +49,8 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
   const { play, playing, stop } = useSample()
   const role = useStudio((s) => s.info?.team.me.role)
   const ready = useStudio((s) => s.info?.recognition)
-  const jobs = useStudio((s) => s.jobs)
+  const canEdit = role === 'owner' || role === 'editor'
+  const [lastHidden, setLastHidden] = useState<MissLog['items'][number]>()
   const [picked, setPicked] = useState(false)
   const [group, setGroup] = useState('')
   const [order, setOrder] = useState('frequency')
@@ -47,6 +59,7 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
   const [input, setInput] = useState('')
   const [search, setSearch] = useState('')
   const [offset, setOffset] = useState(0)
+  const markedIds = useRef<string[]>([])
   const current = session?.pid ? key(session.pid, session.session_ms) : ''
   const selection = selected === 'current' ? current : selected
   useEffect(() => {
@@ -66,6 +79,7 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
       const [pid, session_ms] = selection.split('/').map(Number)
       const response = await api<{ missing: MissLog }>('liveStatus', {
         missing: true,
+        ...(markedIds.current.length && { ids: markedIds.current }),
         ...(selection && { pid, session_ms }),
         unresolved,
         order,
@@ -86,10 +100,25 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
     }
   }, [eventKey, reload])
   const resolved = new Set(log?.resolved)
+  const batch = useMissSelection(log)
+  useEffect(() => {
+    markedIds.current = Array.from(batch.marked.keys())
+  }, [batch.marked])
+  const setHidden = (item: MissLog['items'][number], hidden: boolean) =>
+    run(async () => {
+      if (hidden && playing === item.id) stop()
+      try {
+        await useStudio.getState().hide(hidden, item.id)
+        if (hidden) batch.toggle([item.id], false)
+        setLastHidden(hidden ? item : undefined)
+      } finally {
+        reload()
+      }
+    })
   const sessions = (log?.sessions ?? []).filter((s) => key(s.pid, s.session_ms) !== current)
   return (
     <>
-      <div className="wf-grid">
+      <div className="wf-grid miss-filters">
         <select
           aria-label="Порядок пропусков"
           value={order}
@@ -117,7 +146,7 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
           ))}
         </select>
       </div>
-      <div className="wf-grid">
+      <div className="wf-grid miss-filters">
         <select
           aria-label="Игровой сеанс"
           value={selected}
@@ -184,7 +213,35 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
           />{' '}
           Только без подмены
         </label>
+        {canEdit && <PageCheck selection={batch} disabled={busy || !log} />}
+        {canEdit && lastHidden && (
+          <button
+            className="btn miss-undo"
+            title={'Вернуть ' + (lastHidden.label || lastHidden.id)}
+            disabled={busy}
+            onClick={() => setHidden(lastHidden, false)}
+          >
+            <Undo2 size={14} /> Вернуть скрытую
+          </button>
+        )}
       </div>
+      {canEdit && (
+        <BatchBar
+          selection={batch}
+          ready={!!ready}
+          busy={busy || !log}
+          submit={(action) =>
+            run(async () => {
+              try {
+                await batch.submit(action)
+              } finally {
+                reload()
+              }
+            })
+          }
+        />
+      )}
+      {batch.jobKey && <BatchProgress jobKey={batch.jobKey} />}
       {error && (
         <p role="alert">
           {error}{' '}
@@ -215,12 +272,8 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
             {log.items.map((item) => {
               const title = groups[item.group] || 'Реплика'
               const ambient = item.label?.startsWith('AMBIENT_')
-              const decoding = jobs.some(
-                (j) =>
-                  j.line === item.id &&
-                  j.title.startsWith('GigaAM') &&
-                  ['waiting', 'running'].includes(j.state),
-              )
+              const decoding = item.recognition === 'pending'
+              const checked = batch.marked.has(item.id)
               const content = (
                 <>
                   <div className="wf-between">
@@ -246,23 +299,36 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
                 </>
               )
               return (
-                <article className="wf-card miss-row" key={item.id}>
-                  {item.source === 'catalog' ? (
-                    <button
-                      className="miss-open"
-                      disabled={busy}
-                      onClick={() =>
-                        run(() => {
-                          stop()
-                          return goToLine(item.id)
-                        })
-                      }
-                    >
-                      {content}
-                    </button>
-                  ) : (
-                    content
-                  )}
+                <article className="wf-card miss-row" data-checked={checked} key={item.id}>
+                  <div className="miss-body">
+                    {canEdit && (
+                      <label className="wf-check miss-select">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={'Отметить ' + (item.label || item.id)}
+                          disabled={busy || !batch.eligible.includes(item.id)}
+                          onChange={(e) => batch.toggle([item.id], e.target.checked)}
+                        />
+                      </label>
+                    )}
+                    {item.source === 'catalog' ? (
+                      <button
+                        className="miss-open"
+                        disabled={busy}
+                        onClick={() =>
+                          run(() => {
+                            stop()
+                            return goToLine(item.id)
+                          })
+                        }
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <div className="wf-list">{content}</div>
+                    )}
+                  </div>
                   <div className="wf-actions">
                     {(item.playable || item.source === 'opening') && (
                       <button
@@ -284,41 +350,47 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
                             : 'Оригинал'}
                       </button>
                     )}
-                    {ambient &&
-                      !item.en &&
-                      !item.text &&
-                      ready &&
-                      (role === 'owner' || role === 'editor') && (
-                        <button
-                          className="btn"
-                          disabled={busy || decoding}
-                          onClick={() =>
-                            run(async () => {
-                              await api('originalSpeech', { id: item.id })
-                              notice('GigaAM · оригинал добавлен в очередь распознавания')
-                            })
-                          }
-                        >
-                          {decoding ? 'Распознаём…' : 'Распознать'}
-                        </button>
-                      )}
-                    {(role === 'owner' || role === 'editor') &&
-                      (!resolved.has(item.id) || item.pickedBy) && (
-                        <button
-                          className="btn"
-                          disabled={busy}
-                          aria-pressed={!!item.pickedBy}
-                          onClick={() =>
-                            run(async () => {
-                              await api('missPick', { id: item.id, picked: !item.pickedBy })
-                              reload()
-                            })
-                          }
-                        >
-                          {item.pickedBy ? <Check size={14} /> : <Plus size={14} />}{' '}
-                          {item.pickedBy ? 'Убрать из очереди' : 'В озвучку'}
-                        </button>
-                      )}
+                    {item.recognition && ready && canEdit && (
+                      <button
+                        className="btn"
+                        disabled={busy || decoding}
+                        onClick={() =>
+                          run(async () => {
+                            await api('originalSpeech', { id: item.id })
+                            reload()
+                            notice('GigaAM · оригинал добавлен в очередь распознавания')
+                          })
+                        }
+                      >
+                        {decoding ? 'Распознаём…' : 'Распознать'}
+                      </button>
+                    )}
+                    {canEdit && (!resolved.has(item.id) || item.pickedBy) && (
+                      <button
+                        className="btn"
+                        disabled={busy}
+                        aria-pressed={!!item.pickedBy}
+                        onClick={() =>
+                          run(async () => {
+                            await api('missPick', { id: item.id, picked: !item.pickedBy })
+                            reload()
+                          })
+                        }
+                      >
+                        {item.pickedBy ? <Check size={14} /> : <Plus size={14} />}{' '}
+                        {item.pickedBy ? 'Убрать из очереди' : 'В озвучку'}
+                      </button>
+                    )}
+                    {canEdit && item.source === 'catalog' && (
+                      <button
+                        className="btn miss-hide"
+                        title="Скрыть из каталога и журнала пропусков"
+                        disabled={busy}
+                        onClick={() => setHidden(item, true)}
+                      >
+                        <EyeOff size={14} /> Скрыть
+                      </button>
+                    )}
                     {item.pickedBy && <small>Выбор · {item.pickedBy}</small>}
                   </div>
                 </article>
