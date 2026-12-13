@@ -1,5 +1,37 @@
 import { expect, test } from '@playwright/test'
 
+test('скрытие и возврат обновляют открытую очередь у другого редактора', async ({ page, context }) => {
+  const label = process.env.STUDIO_HIDDEN_FIXTURE
+  test.skip(!process.env.STUDIO_URL || !label, 'Нужна изолированная студия со скрытым пропуском')
+  test.setTimeout(90000)
+  await page.goto('/')
+  await page.getByTitle('Пропуски', { exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Пропуски в игре' })
+  await dialog.getByLabel('Поиск по журналу').fill(label!)
+  const empty = dialog.getByText('По запросу ничего не найдено.')
+  await expect(empty).toBeVisible({ timeout: 15000 })
+
+  const editor = await context.newPage()
+  await editor.goto('/')
+  await editor.getByLabel('Статус реплики').selectOption('hidden')
+  const hidden = editor.locator('.lib-item').and(editor.getByTitle(label!, { exact: true }))
+  await hidden.click()
+  await editor.getByRole('button', { name: 'Вернуть реплику в каталог' }).click()
+  await expect(hidden).toHaveCount(0, { timeout: 15000 })
+  await page.bringToFront()
+  const line = dialog.locator('.miss-open').filter({ has: page.getByTitle(label!, { exact: true }) })
+  await expect(line).toBeVisible({ timeout: 15000 })
+  await expect(line).toContainText(/× \d+/)
+  await line.click()
+  await page.getByRole('button', { name: 'Скрыть реплику из каталога' }).click()
+  await expect(page.getByText('Реплика скрыта из каталога и журнала пропусков')).toBeVisible()
+  await page.getByTitle('В игре', { exact: true }).first().click()
+  await page.getByText('Журнал пропусков', { exact: true }).click()
+  await page.getByLabel('Только без подмены').uncheck()
+  await page.getByLabel('Поиск по журналу').fill(label!)
+  await expect(page.getByText('По запросу ничего не найдено.')).toBeVisible({ timeout: 15000 })
+})
+
 test('фоновая речь попадает в очередь и открывается в редакторе', async ({ page }, testInfo) => {
   test.skip(
     process.env.STUDIO_FREQUENCY_FIXTURE !== '1' || !process.env.STUDIO_URL,

@@ -89,7 +89,7 @@ impl Studio {
             )),
             session: Mutex::default(),
             library: Mutex::default(),
-            heard: Mutex::default(),
+            heard: Mutex::new(crate::live::Heard::from_project(&project)),
             config,
             catalog,
             project: Mutex::new(project),
@@ -171,6 +171,8 @@ impl Studio {
         });
         change(&mut e)?;
         let old = p.get(line);
+        let visibility_changed = old.is_some_and(|x| x.hidden) != e.hidden;
+        let hidden = e.hidden;
         let changed = old.map_or("", |x| x.draft.actor.as_str()) != e.draft.actor;
         if changed {
             e.voice_reference = false;
@@ -184,6 +186,9 @@ impl Studio {
                 p.remove(line);
             }
             return Err(err);
+        }
+        if visibility_changed {
+            voice_live::set_hidden(self, line, hidden);
         }
         if refresh {
             self.speakers.lock().unwrap().invalidate();

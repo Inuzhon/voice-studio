@@ -1,6 +1,6 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
 mod journal;
-pub use journal::{discovery_batch, discovery_state, unresolved_misses};
+pub use journal::{discovery_batch, discovery_state, set_hidden, unresolved_misses};
 pub mod library;
 pub mod relay;
 pub mod stream;
@@ -440,12 +440,28 @@ fn change(st: &impl Host, v: &Value, dir: &Path) -> Result<()> {
 #[derive(Default)]
 pub struct Heard {
     waiting: usize,
+    // Share small snapshots with readers without locking the project or the
+    // history writer while searching and sorting the journal.
+    hidden: std::sync::Arc<HashSet<String>>,
     pub order: Vec<usize>,
     seen: HashSet<usize>,
     journal: std::sync::Arc<Mutex<journal::Cache>>,
     coverage: std::sync::Arc<Mutex<journal::Coverage>>,
 }
 impl Heard {
+    pub fn from_project(project: &Project) -> Self {
+        Self {
+            hidden: std::sync::Arc::new(
+                project
+                    .iter()
+                    .filter(|(_, entry)| entry.hidden)
+                    .map(|(id, _)| id.clone())
+                    .collect(),
+            ),
+            ..Self::default()
+        }
+    }
+
     fn add(&mut self, index: usize) {
         if self.seen.insert(index) {
             self.order.push(index);
@@ -570,13 +586,33 @@ pub fn api(st: &impl Host, author: &Author, v: &Value) -> Result<Value> {
     if v["op"] == "liveStatus" && v["missing"] == true {
         value["missing"] = journal::page(st, &dir, v)?;
     }
-    value["waiting"] = json!(st.heard().lock().unwrap().waiting);
+    let (waiting, hidden) = {
+        let heard = st.heard().lock().unwrap();
+        (heard.waiting, heard.hidden.clone())
+    };
+    value["waiting"] = json!(waiting);
+    for field in ["last", "marked"] {
+        if value[field]["id"]
+            .as_str()
+            .is_some_and(|id| hidden.contains(id))
+        {
+            value[field] = Value::Null;
+        }
+    }
     if v["monitor"] == true || v["id"].is_string() || v["missing"] == true {
         journal::summary(st, &dir, &mut value);
         value["globalIndex"] = journal::coverage(st, &dir);
     }
     value["catalogLines"] = json!(st.catalog().unique);
     value["session"] = json!(*st.session().lock().unwrap());
+    for field in ["last_miss", "last_route"] {
+        if value["session"][field]
+            .as_str()
+            .is_some_and(|id| hidden.contains(id))
+        {
+            value["session"][field] = Value::Null;
+        }
+    }
     if let Some(id) = value["session"]["last_miss"].as_str()
         && let Ok(row) = st.catalog().get(id)
     {

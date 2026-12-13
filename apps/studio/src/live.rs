@@ -241,8 +241,110 @@ mod tests {
         assert_eq!(state["misses"], 1);
         assert_eq!(state["last_miss"], *id);
         assert_eq!(state["connected"], false);
+        st.update(id, |entry| {
+            entry.hidden = true;
+            Ok(())
+        })?;
+        let reader = Author {
+            id: "guest".into(),
+            name: "Гость".into(),
+            role: "reviewer".into(),
+        };
+        let session = &api(&*st, &reader, &json!({"op":"liveStatus"}))?["session"];
+        assert!(session["last_miss"].is_null() && session.get("label").is_none());
+        assert_eq!(session["misses"], 1); // The decoder's raw counter is unchanged.
         drop(endpoint);
         assert!(!file.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn hiding_a_line_filters_the_live_queue_and_restoring_keeps_history() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let st = test_studio(root)?;
+        let access = crate::team::Access::new(root, false, 0)?;
+        let editor = Author {
+            id: "editor".into(),
+            name: "Редактор".into(),
+            role: "editor".into(),
+        };
+        let call = |v: Value| crate::api(&st, &v, None, &access, &editor);
+        let id = &st.catalog.rows[0].id;
+        let other = &st.catalog.rows[1].id;
+        let dir = root.join("live");
+        let hit = |id: &str, pid: u32, seq: u64| {
+            format!("{}\n", json!({"id":id,"pid":pid,"seq":seq,"at_ms":seq}))
+        };
+        let file = dir.join("missing.jsonl");
+        atomic(
+            &file,
+            (hit(other, 1, 1) + &hit(id, 1, 2) + &hit(id, 2, 3)).as_bytes(),
+            false,
+        )?;
+        for name in ["last.json", "marked.json"] {
+            atomic(
+                &dir.join(name),
+                &serde_json::to_vec(&json!({"id":id,"seq":1,"at_ms":3,"replaced":false}))?,
+                false,
+            )?;
+        }
+        let pick = json!({"op":"missPick","id":id,"picked":true});
+        call(pick.clone())?;
+        let query = json!({"op":"liveStatus","missing":true,"order":"frequency","limit":1});
+        let before = call(query.clone())?;
+        assert_eq!(before["missing"]["items"][0]["id"], *id);
+        call(json!({"op":"hide","id":id,"hidden":true}))?;
+        let after = call(json!({"op":"liveStatus","monitor":true}))?;
+        assert_ne!(before["missingRevision"], after["missingRevision"]);
+        assert_eq!(after["waiting"], 1);
+        assert!(after["last"].is_null() && after["marked"].is_null());
+        assert_eq!(after["eventError"], false);
+        assert!(call(pick).is_err());
+        let log = &call(query.clone())?["missing"];
+        assert_eq!(log["items"][0]["id"], *other);
+        assert_eq!(
+            log["sessions"],
+            json!([{"pid":1,"session_ms":0,"total":1,"at_ms":1}])
+        );
+        for field in ["matched", "remaining", "total", "unique"] {
+            assert_eq!(log[field], 1, "{field}");
+        }
+        assert_eq!(log["selected"], 0);
+        assert_eq!(
+            call(json!({"op":"liveStatus","missing":true,"picked":true}))?["missing"]["matched"],
+            0
+        );
+        assert_eq!(
+            call(json!({"op":"liveStatus","missing":true,"pid":2,"search":id}))?["missing"]["total"],
+            0
+        );
+        assert_eq!(voice_live::unresolved_misses(st.as_ref())?.len(), 1);
+        // A new playback, another poll and a cold start must not bring the line back.
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&file)?
+            .write_all(hit(id, 2, 4).as_bytes())?;
+        voice_live::discovery_batch(st.as_ref(), &mut (0, 0))?;
+        assert_eq!(call(query.clone())?["waiting"], 1);
+        let reopened = Studio::for_cli(Config {
+            root: root.into(),
+            index: st.config.index.clone(),
+            tools: Tools {
+                cli: root.join("unused"),
+                game: root.join("unused"),
+                inspector: root.join("unused"),
+            },
+        })?;
+        assert_eq!(api(&*reopened, &editor, &query)?["missing"], *log);
+        call(json!({"op":"hide","id":id,"hidden":false}))?;
+        let restored = call(query)?;
+        assert_ne!(after["missingRevision"], restored["missingRevision"]);
+        assert_eq!(restored["waiting"], 2);
+        assert_eq!(restored["missing"]["selected"], 1);
+        assert_eq!(restored["missing"]["items"][0]["pickedBy"], "Редактор");
+        assert_eq!(restored["missing"]["items"][0]["count"], 3);
+        assert_eq!(restored["marked"]["id"], *id);
         Ok(())
     }
 
@@ -324,6 +426,19 @@ mod tests {
         assert_eq!(updated["missing"]["remaining"], 2);
         assert_eq!(updated["missing"]["resolved"], json!([id]));
         assert_eq!(updated["missing"]["items"][2]["id"], *id);
+        st.update(id, |entry| {
+            entry.hidden = true;
+            Ok(())
+        })?;
+        let hidden = api(st.as_ref(), &reviewer, &query)?;
+        assert_eq!(hidden["waiting"], 2);
+        assert_eq!(hidden["publishedTotal"], 1);
+        assert_eq!(hidden["missing"]["resolved"], json!([]));
+        assert_eq!(hidden["missing"]["unique"], 2);
+        st.update(id, |entry| {
+            entry.hidden = false;
+            Ok(())
+        })?;
         atomic(
             &dir.join("current.json"),
             br#"{"version":1,"entries":[]}"#,

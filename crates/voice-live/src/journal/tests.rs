@@ -188,7 +188,8 @@ fn search_and_session_filter_precede_pagination_even_for_reused_pid() -> Result<
     fs::write(dir.join("missing.jsonl"), bytes)?;
     let mut cache = Cache::default();
     cache.refresh(&dir)?;
-    let page = |query| cache.page(st.catalog(), &query);
+    let hidden = HashSet::new();
+    let page = |query| cache.page(st.catalog(), &hidden, &query);
     let last = page(json!({"offset":250,"limit":50,"pid":42,"session_ms":2}))?;
     assert_eq!(last["matched"], 253);
     assert_eq!(last["items"].as_array().unwrap().len(), 3);
@@ -205,7 +206,11 @@ fn search_and_session_filter_precede_pagination_even_for_reused_pid() -> Result<
         }
     }
     cache.active.insert(id.clone());
-    let log = cache.page(st.catalog(), &json!({"search":"label","unresolved":true}))?;
+    let log = cache.page(
+        st.catalog(),
+        &hidden,
+        &json!({"search":"label","unresolved":true}),
+    )?;
     assert_eq!(log["matched"], 0);
     assert_eq!(log["remaining"], 252);
     Ok(())

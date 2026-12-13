@@ -121,6 +121,22 @@ impl Totals {
         entry.last = entry.last.max(hit.at_ms);
         entry.count += 1;
     }
+
+    fn visible<'a>(
+        &'a self,
+        hidden: &'a HashSet<String>,
+    ) -> impl Iterator<Item = (&'a String, &'a LineHits)> {
+        self.rows.iter().filter(|(id, _)| !hidden.contains(*id))
+    }
+
+    fn session_stats(&self, hidden: &HashSet<String>) -> (usize, u64) {
+        if hidden.is_empty() {
+            return (self.total, self.last);
+        }
+        self.visible(hidden).fold((0, 0), |(n, last), (_, hits)| {
+            (n + hits.count, last.max(hits.last))
+        })
+    }
 }
 
 type Session = (u32, u64);
@@ -339,11 +355,33 @@ impl Cache {
         Ok(())
     }
 
-    fn page(&self, catalog: &Catalog, v: &Value) -> Result<Value> {
-        let mut sessions = self.journal.sessions.iter().collect::<Vec<_>>();
-        sessions.sort_unstable_by_key(|(key, totals)| (Reverse(totals.last), **key));
-        let sessions = sessions.into_iter().map(|(&(pid, session_ms), totals)| {
-            json!({"pid":pid,"session_ms":session_ms,"total":totals.total,"at_ms":totals.last})
+    // Both discovery and direct page requests may be first to see new hits.
+    // Count the union so hiding an already published line never subtracts it twice.
+    fn sync_waiting(&self, st: &impl Host) -> std::sync::Arc<HashSet<String>> {
+        let hidden = st.heard().lock().unwrap().hidden.clone();
+        let rows = &self.journal.all.rows;
+        let excluded = self
+            .active
+            .union(&hidden)
+            .filter(|id| rows.contains_key(*id))
+            .count();
+        st.heard().lock().unwrap().waiting = rows.len() - excluded;
+        hidden
+    }
+
+    fn page(&self, catalog: &Catalog, hidden: &HashSet<String>, v: &Value) -> Result<Value> {
+        let mut sessions = self
+            .journal
+            .sessions
+            .iter()
+            .filter_map(|(&key, totals)| {
+                let (total, last) = totals.session_stats(hidden);
+                (total > 0).then_some((Reverse(last), key, total))
+            })
+            .collect::<Vec<_>>();
+        sessions.sort_unstable();
+        let sessions = sessions.into_iter().map(|(Reverse(last), (pid, session_ms), total)| {
+            json!({"pid":pid,"session_ms":session_ms,"total":total,"at_ms":last})
         }).collect::<Vec<_>>();
         let empty = Totals::default();
         let totals = if v["pid"].is_null() {
@@ -362,12 +400,16 @@ impl Cache {
             .to_lowercase()
             .replace('ё', "е");
         ensure!(search.len() <= 1024, "Слишком длинный запрос");
+        let mut total = 0;
+        let mut unique = 0;
         let mut remaining = 0;
         let mut selected = 0;
         let frequent = v["order"] == "frequency";
         let filter = v["group"].as_str().unwrap_or("");
         let mut rows = Vec::new();
-        for (id, hits) in &totals.rows {
+        for (id, hits) in totals.visible(hidden) {
+            unique += 1;
+            total += hits.count;
             let resolved = self.active.contains(id);
             if !resolved {
                 remaining += 1;
@@ -456,7 +498,7 @@ impl Cache {
                 "playable":row.is_some_and(|r|r.status=="single"),"pickedBy":self.picks.get(id)}));
         }
         Ok(
-            json!({"items":items,"sessions":sessions,"total":totals.total,"unique":totals.rows.len(),"selected":selected,"discovery":self.discovery,
+            json!({"items":items,"sessions":sessions,"total":total,"unique":unique,"selected":selected,"discovery":self.discovery,
             "remaining":remaining,"matched":matched,"offset":offset,"limit":limit,"resolved":resolved,
             "skipped":self.journal.skipped+usize::from(self.journal.partial),"sceneError":self.scene_error}),
         )
@@ -490,6 +532,10 @@ pub(super) fn pick(st: &impl Host, author: &Author, dir: &Path, v: &Value) -> Re
     ensure!(c.journal.all.rows.contains_key(id), "Пропуск не найден");
     let mut next = c.picks.clone();
     if enabled {
+        ensure!(
+            !st.heard().lock().unwrap().hidden.contains(id),
+            "Реплика скрыта из каталога"
+        );
         ensure!(!c.active.contains(id), "Дубль уже подключён");
         next.entry(id.into()).or_insert_with(|| author.name.clone());
     } else {
@@ -512,18 +558,31 @@ pub(super) fn summary(st: &impl Host, dir: &Path, v: &mut Value) {
     v["publishedTotal"] = json!(c.active.len());
 }
 
+/// Called after a successful project save. Keep the game journal and editor
+/// picks intact so restoring a line also restores its full history.
+pub fn set_hidden(st: &impl Host, id: &str, hidden: bool) {
+    let cache = st.heard().lock().unwrap().journal.clone();
+    let mut c = cache.lock().unwrap();
+    {
+        let mut heard = st.heard().lock().unwrap();
+        let ids = std::sync::Arc::make_mut(&mut heard.hidden);
+        if hidden {
+            ids.insert(id.to_owned());
+        } else {
+            ids.remove(id);
+        }
+    }
+    c.generation += 1;
+    c.sync_waiting(st);
+}
+
 /// Poll file stamps in the server even when nobody has the browser open.
 /// Only hand off new IDs; reading the large map must never hold this lock.
 pub fn discovery_batch(st: &impl Host, cursor: &mut (u64, usize)) -> Result<Vec<String>> {
     let cache = st.heard().lock().unwrap().journal.clone();
     let mut c = cache.lock().unwrap();
     c.refresh(&st.root().join("live"))?;
-    let waiting = c.journal.all.rows.len().saturating_sub(
-        c.active
-            .iter()
-            .filter(|id| c.journal.all.rows.contains_key(*id))
-            .count(),
-    );
+    c.sync_waiting(st);
     let list = &c.journal.firsts;
     if cursor.0 != c.journal.epoch || cursor.1 > list.len() {
         *cursor = (c.journal.epoch, 0)
@@ -534,8 +593,6 @@ pub fn discovery_batch(st: &impl Host, cursor: &mut (u64, usize)) -> Result<Vec<
         .map(|hit| hit.id.clone())
         .collect();
     cursor.1 = list.len();
-    drop(c);
-    st.heard().lock().unwrap().waiting = waiting;
     Ok(ids)
 }
 pub fn discovery_state(st: &impl Host, status: &str, changed: bool) {
@@ -562,20 +619,22 @@ pub(super) fn page(st: &impl Host, dir: &Path, v: &Value) -> Result<Value> {
     let mut cache = cache.lock().unwrap();
     cache.refresh(dir)?;
     cache.load_scenes(st.root());
-    cache.page(st.catalog(), v)
+    let hidden = cache.sync_waiting(st);
+    cache.page(st.catalog(), &hidden, v)
 }
 
-/// One miss per unresolved ID in first encounter order, including globally
+/// One miss per visible unresolved ID in first encounter order, including globally
 /// recognized lines that have no entry in the replacement table yet.
 pub fn unresolved_misses(st: &impl Host) -> Result<Vec<Miss>> {
     let cache = st.heard().lock().unwrap().journal.clone();
     let mut cache = cache.lock().unwrap();
     cache.refresh(&st.root().join("live"))?;
+    let hidden = st.heard().lock().unwrap().hidden.clone();
     Ok(cache
         .journal
         .firsts
         .iter()
-        .filter(|hit| !cache.active.contains(&hit.id))
+        .filter(|hit| !hidden.contains(&hit.id) && !cache.active.contains(&hit.id))
         .cloned()
         .collect())
 }
