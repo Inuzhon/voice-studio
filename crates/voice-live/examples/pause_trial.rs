@@ -3,13 +3,11 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    collections::HashMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, fs, path::Path};
 use voice_core::paths::Paths;
 use voice_live::{TABLE_BYTES, Table, atomic, bounded, hex, stream::Export, wav};
+mod trial_support;
+use trial_support::{digest, global, local};
 
 #[cfg(test)]
 #[path = "pause_trial/tests.rs"]
@@ -33,36 +31,6 @@ struct Row {
     hash: Option<String>,
     speed: Option<f64>,
     after_loss_ms: Option<f64>,
-}
-
-fn local(path: PathBuf) -> Result<PathBuf> {
-    ensure!(
-        path.canonicalize()? == path,
-        "Подмена пути {}",
-        path.display()
-    );
-    Ok(path)
-}
-
-fn global(live: &Path) -> Result<Vec<u8>> {
-    let b = bounded(&local(live.join("global-v1.bin"))?, 48 + 32 * 2_000_000)?;
-    ensure!(
-        b.len() >= 48 && &b[..8] == b"VSGLOB01",
-        "Нет глобального индекса"
-    );
-    let count = u32::from_le_bytes(b[12..16].try_into()?) as usize;
-    ensure!(
-        b.len() == 48 + count * 32 && blake3::hash(&b[48..]).as_bytes() == &b[16..48],
-        "Повреждён глобальный индекс"
-    );
-    Ok(b)
-}
-
-fn digest(file: &Path) -> Result<String> {
-    Ok(blake3::Hasher::new()
-        .update_reader(fs::File::open(local(file.to_owned())?)?)?
-        .finalize()
-        .to_string())
 }
 
 fn main() -> Result<()> {
