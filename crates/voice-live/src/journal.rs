@@ -1,6 +1,8 @@
 //! The game owns the JSONL segments. Studio keeps per-line totals in memory,
 //! reads appended bytes on demand and never holds the relay lock during I/O.
 use super::*;
+mod batch;
+pub use batch::Originals;
 use std::{
     cmp::Reverse,
     collections::HashMap,
@@ -291,6 +293,7 @@ impl Journal {
 #[derive(Default)]
 pub(super) struct Cache {
     picks: BTreeMap<String, String>,
+    recognizing: HashSet<String>,
     picks_stamp: Option<Stamp>,
     discovery: String,
     generation: u64,
@@ -493,15 +496,39 @@ impl Cache {
                 .collect::<Vec<_>>()
                 .join(" ");
             let row = catalog.get(id).ok();
-            items.push(json!({"id":id,"source":source,"label":label,"text":text,"at_ms":last,"count":count,
+            let mut item = json!({"id":id,"source":source,"label":label,"text":text,"at_ms":last,"count":count,
                 "group":group(catalog,id,&self.scenes),"speaker":row.map(|r|&r.hint),"en":row.map(|r|r.original_text.get().unwrap_or(&r.en)),
-                "playable":row.is_some_and(|r|r.status=="single"),"pickedBy":self.picks.get(id)}));
+                "playable":row.is_some_and(|r|r.status=="single"),"pickedBy":self.picks.get(id)});
+            if row.is_some_and(batch::recognizable) {
+                item["recognition"] = json!(if self.recognizing.contains(id) {
+                    "pending"
+                } else {
+                    "available"
+                });
+            }
+            items.push(item);
         }
-        Ok(
-            json!({"items":items,"sessions":sessions,"total":total,"unique":unique,"selected":selected,"discovery":self.discovery,
+        let mut result = json!({"items":items,"sessions":sessions,"total":total,"unique":unique,"selected":selected,"discovery":self.discovery,
             "remaining":remaining,"matched":matched,"offset":offset,"limit":limit,"resolved":resolved,
-            "skipped":self.journal.skipped+usize::from(self.journal.partial),"sceneError":self.scene_error}),
-        )
+            "skipped":self.journal.skipped+usize::from(self.journal.partial),"sceneError":self.scene_error});
+        // Off-page choices can change too (job cancellation, another editor).
+        // Refresh them with the current page, never with a query per line.
+        if v.get("ids").is_some() {
+            let mut selection = serde_json::Map::new();
+            for id in batch::ids(v)? {
+                let options = if hidden.contains(id) || !self.journal.all.rows.contains_key(id) {
+                    Value::Null
+                } else {
+                    json!({
+                        "pick": !self.active.contains(id) && !self.picks.contains_key(id),
+                        "recognize": !self.recognizing.contains(id) && catalog.get(id).is_ok_and(batch::recognizable)
+                    })
+                };
+                selection.insert(id.to_owned(), options);
+            }
+            result["selection"] = Value::Object(selection);
+        }
+        Ok(result)
     }
 }
 
@@ -524,22 +551,40 @@ fn group(catalog: &Catalog, id: &str, scenes: &HashMap<String, (String, String)>
 
 pub(super) fn pick(st: &impl Host, author: &Author, dir: &Path, v: &Value) -> Result<Value> {
     ensure!(author.editor(), "Только редактор может менять очередь");
-    let id = arg(v, "id")?;
     let enabled = v["picked"].as_bool().context("Укажи действие")?;
+    let batch = v.get("ids").is_some();
+    ensure!(
+        !batch || enabled,
+        "Можно только добавить подборку в озвучку"
+    );
+    let ids = batch::ids(v)?;
     let cache = st.heard().lock().unwrap().journal.clone();
     let mut c = cache.lock().unwrap();
     c.refresh(dir)?;
-    ensure!(c.journal.all.rows.contains_key(id), "Пропуск не найден");
+    let hidden = st.heard().lock().unwrap().hidden.clone();
     let mut next = c.picks.clone();
-    if enabled {
-        ensure!(
-            !st.heard().lock().unwrap().hidden.contains(id),
-            "Реплика скрыта из каталога"
-        );
-        ensure!(!c.active.contains(id), "Дубль уже подключён");
-        next.entry(id.into()).or_insert_with(|| author.name.clone());
+    let mut added = Vec::new();
+    for id in ids {
+        if !c.journal.all.rows.contains_key(id) {
+            ensure!(batch, "Пропуск не найден");
+        } else if !enabled {
+            next.remove(id);
+        } else if hidden.contains(id) {
+            ensure!(batch, "Реплика скрыта из каталога");
+        } else if c.active.contains(id) {
+            ensure!(batch, "Дубль уже подключён");
+        } else if !next.contains_key(id) {
+            next.insert(id.to_owned(), author.name.clone());
+            added.push(id);
+        }
+    }
+    let result = if batch {
+        json!({"accepted":added})
     } else {
-        next.remove(id);
+        json!(true)
+    };
+    if next == c.picks {
+        return Ok(result);
     }
     let bytes = serde_json::to_vec(&next)?;
     ensure!(bytes.len() <= 16 << 20);
@@ -548,7 +593,7 @@ pub(super) fn pick(st: &impl Host, author: &Author, dir: &Path, v: &Value) -> Re
     c.picks = next;
     c.picks_stamp = stamp(&file)?;
     c.generation += 1;
-    Ok(json!(true))
+    Ok(result)
 }
 
 pub(super) fn summary(st: &impl Host, dir: &Path, v: &mut Value) {

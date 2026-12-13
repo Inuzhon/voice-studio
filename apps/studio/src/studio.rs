@@ -14,6 +14,7 @@ use std::{
 };
 use voice_core::archive;
 mod chapter;
+mod originals;
 mod speakers;
 #[cfg(test)]
 pub use voice_jobs::Job;
@@ -22,7 +23,7 @@ use voice_pipeline::{Cast, CastRequest, new_take};
 pub use voice_pipeline::{id, now};
 
 enum Action {
-    OriginalSpeech,
+    OriginalSpeech(voice_live::Originals),
     ImportPart(editor::Fragment, tempfile::TempPath),
     Fragment(editor::Fragment),
     Montage(editor::Publish),
@@ -222,7 +223,11 @@ impl Studio {
             },
             stoppable: matches!(
                 action,
-                Action::Cast(_) | Action::Chapter(_) | Action::Score | Action::Identify(_)
+                Action::Cast(_)
+                    | Action::Chapter(_)
+                    | Action::Score
+                    | Action::Identify(_)
+                    | Action::OriginalSpeech(_)
             ),
             recover_waiting: matches!(action, Action::Score),
         };
@@ -389,7 +394,7 @@ impl Studio {
         let progress = |s: &str| self.queue.progress(&t.key, s);
         let root = &self.config.root;
         match t.action {
-            Action::OriginalSpeech => crate::chase::discovery::recognize(self, &t.line),
+            Action::OriginalSpeech(batch) => self.run_originals(&t.key, &batch),
             Action::Fragment(f) => f.generate(self, &t.line, &t.key, &progress, None),
             Action::ImportPart(f, path) => {
                 f.generate(self, &t.line, &t.key, &progress, Some(&path))
@@ -613,18 +618,6 @@ impl Studio {
     }
 }
 impl Studio {
-    pub fn original_speech(&self, id: &str) -> Result<String> {
-        let row = self.catalog.get(id)?;
-        ensure!(
-            row.ambient.is_some() && row.original_text.get().is_none(),
-            "Проверь исходную запись"
-        );
-        ensure!(
-            crate::asr::installed(&self.config.root.join("gigaam")),
-            "Установи GigaAM в разделе моделей"
-        );
-        self.enqueue(id, format!("GigaAM · {}", row.hint), Action::OriginalSpeech)
-    }
     pub fn recognize(&self, line: &str, take: &str) -> Result<String> {
         let row = self.catalog.get(line)?;
         self.enqueue(

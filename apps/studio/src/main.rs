@@ -120,7 +120,7 @@ fn api(
         "voices" => Ok(json!(st.voices()?)),
         "voice" => st.create_voice(id, arg(v, "take")?, arg(v, "name")?),
         "recognize" => Ok(json!(st.recognize(id, arg(v, "take")?)?)),
-        "originalSpeech" => Ok(json!(st.original_speech(id)?)),
+        "originalSpeech" => st.original_speech(author, v),
         "jobs" => {
             let mut jobs = st.jobs.lock().unwrap().clone();
             if !author.owner() {

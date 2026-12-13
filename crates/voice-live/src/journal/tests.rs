@@ -132,6 +132,98 @@ fn frequency_selection_and_restart_preserve_session_counts() -> Result<()> {
 }
 
 #[test]
+fn bulk_picks_skip_hidden_published_and_existing_without_stealing_credit() -> Result<()> {
+    let st = Fixture::new()?;
+    let dir = st.root().join("live");
+    let [a, b, c, d, absent] = ["a", "b", "c", "d", "e"].map(|s| s.repeat(24));
+    fs::write(
+        dir.join("missing.jsonl"),
+        hit(&a, 1, 1) + &hit(&b, 2, 1) + &hit(&c, 3, 1) + &hit(&d, 4, 1),
+    )?;
+    fs::write(
+        dir.join("picks.json"),
+        json!({a.clone(): "Первый"}).to_string(),
+    )?;
+    set_hidden(&st, &c, true);
+    let cache = st.heard.lock().unwrap().journal.clone();
+    cache.lock().unwrap().active.insert(d.clone());
+    let author = Author {
+        id: "x".into(),
+        name: "Второй".into(),
+        role: "editor".into(),
+    };
+    let mut request = json!({"op":"missPick","picked":true,"ids":[a,b,b,c,d,absent]});
+    assert!(st.poll(request.clone()).is_err());
+    assert_eq!(api(&st, &author, &request)?, json!({"accepted":[b]}));
+    let saved = fs::read(dir.join("picks.json"))?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved)?,
+        json!({a.clone():"Первый",b:"Второй"})
+    );
+    assert_eq!(api(&st, &author, &request)?, json!({"accepted":[]}));
+    let filtered =
+        st.poll(json!({"op":"liveStatus","missing":true,"ids":[a,c,d,absent],"search":"nomatch"}))?;
+    let selection = &filtered["missing"]["selection"];
+    assert_eq!(filtered["missing"]["matched"], 0);
+    assert_eq!(selection[&a]["pick"], false);
+    assert_eq!(selection[&d]["pick"], false);
+    assert!(selection[&c].is_null() && selection[&absent].is_null());
+    for bad in [json!([]), json!([c, "bad"]), json!(vec![&d; 1001])] {
+        request["ids"] = bad;
+        assert!(api(&st, &author, &request).is_err());
+    }
+    assert_eq!(fs::read(dir.join("picks.json"))?, saved);
+    Ok(())
+}
+
+#[test]
+fn recognition_reserves_only_untranscribed_originals_and_releases_on_drop() -> Result<()> {
+    let mut st = Fixture::new()?;
+    let row = &mut st.catalog.rows[0];
+    let id = row.id.clone();
+    row.ambient = Some("fixture".into());
+    row.ru.clear();
+    row.en.clear();
+    let other = "e".repeat(24);
+    fs::write(
+        st.root().join("live/missing.jsonl"),
+        hit(&id, 1, 1) + &hit(&other, 2, 1),
+    )?;
+    let mut author = Author {
+        id: "a".into(),
+        name: "А".into(),
+        role: "reviewer".into(),
+    };
+    let request = json!({"ids":[id,other,id]});
+    assert!(Originals::reserve(&st, &author, &request).is_err());
+    author.role = "editor".into();
+    let status = || st.poll(json!({"op":"liveStatus","missing":true,"search":id}));
+    let before = status()?;
+    assert_eq!(before["missing"]["items"][0]["recognition"], "available");
+    let batch = Originals::reserve(&st, &author, &request)?;
+    assert_eq!(batch.ids(), std::slice::from_ref(&id));
+    assert!(
+        Originals::reserve(&st, &author, &json!({"id":id}))?
+            .ids()
+            .is_empty()
+    );
+    let pending = status()?;
+    assert_ne!(before["missingRevision"], pending["missingRevision"]);
+    assert_eq!(pending["missing"]["items"][0]["recognition"], "pending");
+    drop(batch);
+    assert_eq!(status()?["missing"]["items"][0]["recognition"], "available");
+    set_hidden(&st, &id, true);
+    assert!(Originals::reserve(&st, &author, &request)?.ids().is_empty());
+    set_hidden(&st, &id, false);
+    st.catalog.rows[0]
+        .original_text
+        .set("уже есть".into())
+        .unwrap();
+    assert!(Originals::reserve(&st, &author, &request)?.ids().is_empty());
+    Ok(())
+}
+
+#[test]
 fn appends_and_rotations_preserve_opening_gaps_with_or_without_studio() -> Result<()> {
     let st = Fixture::new()?;
     let dir = st.root().join("live");

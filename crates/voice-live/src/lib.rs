@@ -1,6 +1,6 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
 mod journal;
-pub use journal::{discovery_batch, discovery_state, set_hidden, unresolved_misses};
+pub use journal::{Originals, discovery_batch, discovery_state, set_hidden, unresolved_misses};
 pub mod library;
 pub mod relay;
 pub mod stream;
