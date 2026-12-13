@@ -24,10 +24,7 @@ export function TakeDetails({ take, entry }: { take: Take; entry: Entry }) {
       <div className="take-title">
         <b>{take.imported?.pack ?? take.source}</b>
         {take.imported && (
-          <span
-            className="pill"
-            title={take.imported.archive + ' · поток ' + take.imported.stream}
-          >
+          <span className="pill" title={take.imported.archive + ' · поток ' + take.imported.stream}>
             Импорт
           </span>
         )}
