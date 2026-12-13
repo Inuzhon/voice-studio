@@ -117,29 +117,35 @@ impl Reader {
             self.at = Some(row.at);
         }
         let frames = awc::parse(&self.data, row.stream, row.samples)?;
-        let mut decoder = OpusDecoder::new(48000, 1).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let mut pcm = Vec::with_capacity(row.samples as usize);
-        let mut skip = awc::SKIP as usize;
-        let mut frame = [0f32; 5760];
-        for packet in frames {
-            let n = decoder
-                .decode(packet, 5760, &mut frame)
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-            ensure!(n == 960);
-            pcm.extend(
-                frame[skip..n]
-                    .iter()
-                    .take(row.samples as usize - pcm.len())
-                    .map(|x| (*x * 32768.).round() as i16),
-            );
-            skip = 0;
-            if pcm.len() == row.samples as usize {
-                break;
-            }
-        }
-        ensure!(pcm.len() == row.samples as usize, "Длительность не совпала");
-        Ok(pcm)
+        decode_mono(&frames, row.samples)
     }
+}
+
+/// Render one indexed stream. The container's other streams may be very large.
+pub(crate) fn decode_mono(frames: &[&[u8]], samples: u32) -> Result<Vec<i16>> {
+    ensure!((1..=voice_live::MAX_SAMPLES).contains(&samples));
+    let mut decoder = OpusDecoder::new(48000, 1).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let mut pcm = Vec::with_capacity(samples as usize);
+    let mut skip = awc::SKIP as usize;
+    let mut frame = [0f32; 5760];
+    for packet in frames {
+        let n = decoder
+            .decode(packet, 5760, &mut frame)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        ensure!(n == 960);
+        pcm.extend(
+            frame[skip..n]
+                .iter()
+                .take(samples as usize - pcm.len())
+                .map(|x| (*x * 32768.).round() as i16),
+        );
+        skip = 0;
+        if pcm.len() == samples as usize {
+            break;
+        }
+    }
+    ensure!(pcm.len() == samples as usize, "Длительность не совпала");
+    Ok(pcm)
 }
 fn subset(
     root: &Path,

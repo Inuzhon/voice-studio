@@ -71,9 +71,17 @@ export interface Contour {
   pitch: (number | null)[]
   energy: (number | null)[]
 }
+export interface ImportedTake {
+  pack: string
+  archive: string
+  selector: string
+  stream: string
+  at: number
+}
 export interface Take {
   id: string
   source: string
+  imported?: ImportedTake | null
   draft: Draft
   metrics: Metrics
   created: number

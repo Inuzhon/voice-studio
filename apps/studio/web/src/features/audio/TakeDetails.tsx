@@ -22,7 +22,15 @@ export function TakeDetails({ take, entry }: { take: Take; entry: Entry }) {
   return (
     <section className="take-details">
       <div className="take-title">
-        <b>{take.source}</b>
+        <b>{take.imported?.pack ?? take.source}</b>
+        {take.imported && (
+          <span
+            className="pill"
+            title={take.imported.archive + ' · поток ' + take.imported.stream}
+          >
+            Импорт
+          </span>
+        )}
         {entry.ranks?.[i] != null && (
           <span className="mono" title="Слова до 40, тембр до 25, подача до 25, темп до 10">
             {entry.ranks[i]} / 100

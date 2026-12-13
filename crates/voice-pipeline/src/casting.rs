@@ -32,6 +32,7 @@ pub fn new_take(
     offset: u32,
 ) -> Take {
     Take {
+        imported: None,
         id,
         source,
         draft,

@@ -13,6 +13,7 @@ Voice Studio · VODKA и VIctory
   --index-voices  Импорт готовых слепков оригиналов в галерею без запуска модели
   --story-cast    Подбор эталонов по миссиям и голосам
   --acting        Сравнение подач и настроек на отдельных русских пробах
+  --import-foreign Импорт чужого пака RPF в проект
   --chase         Поиск и расшифровка реплик свободного режима
   --ambient       Карта фоновых реплик audio.rpf
   --ambient-trace Проверка пакетов Opus для выбранных реплик
@@ -71,15 +72,22 @@ if [ "$build" = yes ]; then
         echo 'Сборка требует cargo.exe в PATH. В WSL нужен доступ к программам Windows.' >&2
         exit 1
     fi
-    cargo.exe build --release --locked --bin voice-studio --bin voice-pack --bin opus-index --target-dir target
+    # A running Windows editor pins its EXE. The read-only scanner and stream
+    # publisher can build separately. The importer takes studio.lock for writes.
+    if [ "${1-}" = --import-foreign ] || { [ "${1-}" = --acting ] && [ "${3-}" = stream-export ]; }; then
+        cargo.exe build --release --locked --bin voice-studio --target-dir target/import-cli
+        exe=./target/import-cli/release/voice-studio.exe
+    else
+        cargo.exe build --release --locked --bin voice-studio --bin voice-pack --bin opus-index --target-dir target
+    fi
     if [ ! -f "$exe" ]; then
-        echo 'После сборки не найден target/release/voice-studio.exe. Стоит сверить целевую платформу Cargo.' >&2
+        echo "После сборки не найден $exe. Стоит сверить целевую платформу Cargo." >&2
         exit 1
     fi
 fi
 
 case "${1-}" in
-    --version|--models|--index-voices|--story-cast|--acting|--chase|--prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
+    --version|--models|--index-voices|--story-cast|--acting|--import-foreign|--chase|--prologue|--leads|--qwen-night|--compare-qwen|--compare-set|--compare-continuation|--check-words)
         exec "$exe" "$@" ;;
 esac
 if [ "$open" = no ]; then

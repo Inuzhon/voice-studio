@@ -30,7 +30,7 @@ pub struct Clip {
 }
 
 impl Clip {
-    fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             packages::ARCHIVES.contains(&self.archive.as_str()),
             "Неподдерживаемый архив"

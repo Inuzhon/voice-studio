@@ -6,6 +6,7 @@ mod editor;
 #[cfg(test)]
 mod editor_tests;
 mod emotion;
+mod foreign;
 mod leads;
 mod live;
 mod models;
@@ -227,6 +228,7 @@ fn api(
                     "all" => true,
                     "star" => e.is_some_and(|x| x.draft.star),
                     "takes" => e.is_some_and(|x| !x.takes.is_empty()),
+                    "imported" => e.is_some_and(|x| x.takes.iter().any(|t| t.imported.is_some())),
                     "published" => library.lines.contains_key(&r.id),
                     "unpublished" => r.status == "single" && !library.lines.contains_key(&r.id),
                     "trash" => author.owner() && e.is_some_and(|x| !x.trash.is_empty()),
@@ -668,6 +670,9 @@ fn main() -> Result<()> {
             Studio::for_cli(config)?.as_ref(),
             &std::env::args().skip(2).collect::<Vec<_>>(),
         );
+    }
+    if std::env::args().nth(1).as_deref() == Some("--import-foreign") {
+        return foreign::run(config, &std::env::args().skip(2).collect::<Vec<_>>());
     }
     if std::env::args().nth(1).as_deref() == Some("--story-cast") {
         return story_cast::run(

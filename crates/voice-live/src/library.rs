@@ -86,6 +86,7 @@ fn copy_take(
         .unwrap_or_default()
         .as_secs();
     let take = Take {
+        imported: None,
         id: take_id.clone(),
         source: "Из игры · опубликованный WAV".into(),
         draft,

@@ -50,13 +50,25 @@ pub fn read(path: &Path) -> Result<Vec<i16>> {
     Ok(samples)
 }
 pub fn write(path: &Path, data: &[i16]) -> Result<()> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    write_pcm(file, data)
+}
+
+/// Produce the same canonical bytes for hashing without a temporary file.
+pub fn encoded(data: &[i16]) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(44 + data.len() * 2);
+    write_pcm(std::io::Cursor::new(&mut bytes), data)?;
+    Ok(bytes)
+}
+
+fn write_pcm(file: impl std::io::Write + std::io::Seek, data: &[i16]) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 48000,
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut writer = hound::WavWriter::create(path, spec)?;
+    let mut writer = hound::WavWriter::new(file, spec)?;
     for s in data {
         writer.write_sample(*s)?
     }

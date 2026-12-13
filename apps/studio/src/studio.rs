@@ -29,7 +29,9 @@ enum Action {
     Montage(editor::Publish),
     Cast(Box<Cast>),
     Chapter(Box<voice_pipeline::ChapterPlan>),
-    Score,
+    Score {
+        include_imports: bool,
+    },
     Identify(Vec<String>),
     Build {
         format: Option<archive::Format>,
@@ -76,7 +78,9 @@ impl Studio {
         crate::chase::discovery::restore(&config, &catalog)?;
         let project = catalog::load_project(&config.root)?;
         let (queue, worker) = if background {
-            let (queue, worker) = Queue::open(&config.root, || Action::Score)?;
+            let (queue, worker) = Queue::open(&config.root, || Action::Score {
+                include_imports: false,
+            })?;
             (queue, Some(worker))
         } else {
             (Queue::detached(), None)
@@ -124,14 +128,19 @@ impl Studio {
             },
         )?;
         if !restored
-            && studio
-                .project
-                .lock()
-                .unwrap()
-                .values()
-                .any(|e| e.takes.iter().any(|t| t.delivery.is_none()))
+            && studio.project.lock().unwrap().values().any(|e| {
+                e.takes
+                    .iter()
+                    .any(|t| t.imported.is_none() && t.delivery.is_none())
+            })
         {
-            studio.score()?;
+            studio.enqueue(
+                "",
+                "Сходство голосов".into(),
+                Action::Score {
+                    include_imports: false,
+                },
+            )?;
         }
         Ok(studio)
     }
@@ -217,7 +226,7 @@ impl Studio {
     fn enqueue(&self, line: &str, title: String, action: Action) -> Result<String> {
         let policy = Policy {
             priority: match &action {
-                Action::Chapter(_) | Action::Score | Action::Identify(_) => -1,
+                Action::Chapter(_) | Action::Score { .. } | Action::Identify(_) => -1,
                 Action::ImportPart(..) | Action::Fragment(_) | Action::Montage(_) => 1,
                 _ => 0,
             },
@@ -225,11 +234,16 @@ impl Studio {
                 action,
                 Action::Cast(_)
                     | Action::Chapter(_)
-                    | Action::Score
+                    | Action::Score { .. }
                     | Action::Identify(_)
                     | Action::OriginalSpeech(_)
             ),
-            recover_waiting: matches!(action, Action::Score),
+            recover_waiting: matches!(
+                action,
+                Action::Score {
+                    include_imports: false
+                }
+            ),
         };
         self.queue.enqueue(
             Task {
@@ -443,7 +457,7 @@ impl Studio {
                 let message = self.finish(&t.line, &mut take, &progress)?;
                 Ok((message, dir))
             }
-            Action::Score => {
+            Action::Score { include_imports } => {
                 let todo: Vec<_> = self
                     .project
                     .lock()
@@ -452,6 +466,7 @@ impl Studio {
                     .flat_map(|(id, e)| {
                         e.takes
                             .iter()
+                            .filter(|t| include_imports || t.imported.is_none())
                             .filter(|t| {
                                 t.delivery.is_none()
                                     || t.similarity.as_ref().is_none_or(|s| s.second.is_none())
@@ -684,7 +699,13 @@ impl Studio {
 }
 impl Studio {
     pub fn score(&self) -> Result<String> {
-        self.enqueue("", "Сходство голосов".into(), Action::Score)
+        self.enqueue(
+            "",
+            "Сходство голосов".into(),
+            Action::Score {
+                include_imports: true,
+            },
+        )
     }
     pub fn matches(&self) -> Result<Value> {
         let p = self.project.lock().unwrap();

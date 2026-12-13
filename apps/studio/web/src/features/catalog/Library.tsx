@@ -23,6 +23,7 @@ const filters = {
   single: 'Со звуком',
   published: 'В игре',
   unpublished: 'Без подмены в игре',
+  imported: 'Импортированная озвучка',
   star: 'Избранное',
   takes: 'Есть дубли',
   ready: 'Приняты',
@@ -35,7 +36,7 @@ const filters = {
 }
 const number = (n: number) => n.toLocaleString('ru-RU')
 const excludesUndubbed = (value: string) =>
-  ['takes', 'published', 'ready', 'ambiguous', 'missing'].includes(value)
+  ['takes', 'imported', 'published', 'ready', 'ambiguous', 'missing'].includes(value)
 
 export function Library({ onSelect }: { onSelect: () => void }) {
   const rows = useStudio((s) => s.rows)

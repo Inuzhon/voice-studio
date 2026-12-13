@@ -273,8 +273,21 @@ impl Draft {
         Ok(())
     }
 }
+/// Provenance of a take copied from a third-party archive. The marker lets a
+/// later pass find and regenerate imported lines without touching our own takes.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Imported {
+    pub pack: String,
+    pub archive: String,
+    pub selector: String,
+    pub stream: String,
+    pub at: u64,
+}
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Take {
+    /// A take copied from another voice pack rather than recorded here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported: Option<Imported>,
     #[serde(default)]
     pub montage: Option<crate::editor::Montage>,
     #[serde(default)]
@@ -315,6 +328,17 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub voice_reference: bool,
 }
+impl Entry {
+    /// Only an actively selected import can be replaced automatically.
+    /// Unselected takes, a user's own recording and trash are not an invitation.
+    pub fn replaceable_import(&self) -> Option<&str> {
+        let selected = self.selected.as_deref()?;
+        (!self.hidden
+            && self.takes.iter().all(|t| t.imported.is_some())
+            && self.takes.iter().any(|t| t.id == selected))
+        .then_some(selected)
+    }
+}
 pub type Project = std::collections::BTreeMap<String, Entry>;
 pub fn load_project(root: &Path) -> Result<Project> {
     let legacy = root.join("project.json");
@@ -352,6 +376,15 @@ pub fn save(root: &Path, project: &Project, line: &str) -> Result<()> {
         .get(..2)
         .filter(|s| s.bytes().all(|c| c.is_ascii_hexdigit()))
         .context("Неверный ID")?;
+    save_shard(root, project, key)
+}
+/// Save every entry whose ID starts with a two-character shard key once.
+/// Bulk jobs use this to avoid rewriting the same file for every imported take.
+pub fn save_shard(root: &Path, project: &Project, key: &str) -> Result<()> {
+    ensure!(
+        key.len() == 2 && key.bytes().all(|c| c.is_ascii_hexdigit()),
+        "Неверный ключ раздела"
+    );
     let dir = root.join("project");
     fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{key}.json"));
@@ -366,6 +399,52 @@ pub fn save(root: &Path, project: &Project, line: &str) -> Result<()> {
     tmp.flush()?;
     tmp.as_file().sync_all()?;
     tmp.persist(path)?;
+    Ok(())
+}
+#[test]
+fn imported_takes_keep_their_pack_marker() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut data = Project::new();
+    data.entry("00a".into()).or_default().takes.push(Take {
+        imported: Some(Imported {
+            pack: "RUS VOICE".into(),
+            archive: "pack/story000/story000.rpf".into(),
+            selector: "0x5d5338bdcbe55ff0/0x2d0467eaf940dffc".into(),
+            stream: "1BBD5B90".into(),
+            at: 1,
+        }),
+        montage: None,
+        profile: None,
+        delivery: None,
+        series: None,
+        id: "a".repeat(32),
+        source: "Импорт · RUS VOICE".into(),
+        draft: Draft::default(),
+        metrics: Metrics {
+            samples: 1,
+            peak: 0.,
+            rms: 0.,
+            lead_ms: 0,
+            tail_ms: 0,
+        },
+        created: 1,
+        raw_ms: 1,
+        ratio: 1.,
+        gain: 0.,
+        offset: 0,
+        transcript: None,
+        similarity: None,
+        reference: String::new(),
+    });
+    save(root, &data, "00a")?;
+    let loaded = load_project(root)?;
+    let marker = loaded["00a"].takes[0]
+        .imported
+        .as_ref()
+        .context("Нет отметки импорта")?;
+    assert_eq!(marker.pack, "RUS VOICE");
+    assert_eq!(marker.stream, "1BBD5B90");
     Ok(())
 }
 #[test]
