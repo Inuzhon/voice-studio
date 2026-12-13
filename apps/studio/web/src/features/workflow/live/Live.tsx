@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { RefreshCw, Radio } from 'lucide-react'
+import { RefreshCw, Radio, SplitSquareHorizontal } from 'lucide-react'
 import { api } from '@/shared/api'
 import { useStudio, notice } from '@/app/store'
 import { goToLine, useTask } from '../shared/useTask'
@@ -38,6 +38,7 @@ function EventCard({ marked, event }: { marked?: boolean; event?: GameEvent | nu
 export function Live({ gaps = false }: { gaps?: boolean }) {
   const row = useStudio((s) => s.row)
   const info = useStudio((s) => s.info)
+  const setDialog = useStudio((s) => s.setDialog)
   const take = useStudio((s) => s.take)
   const [expanded, setExpanded] = useState(gaps)
   const [version, setVersion] = useState(0)
@@ -87,9 +88,16 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
               ? 'В таблице ' + state.tracked + ' · с подменой ' + state.published
               : 'Реплики в игре'}
         </span>
-        <button className="btn" disabled={busy} onClick={refresh}>
-          <RefreshCw size={14} /> Обновить
-        </button>
+        <div className="wf-actions">
+          {!gaps && (
+            <button className="btn" disabled={busy} onClick={() => setDialog('pauses')}>
+              <SplitSquareHorizontal size={14} /> Синхронизация пауз
+            </button>
+          )}
+          <button className="btn" disabled={busy} onClick={refresh}>
+            <RefreshCw size={14} /> Обновить
+          </button>
+        </div>
       </div>
       {gaps && (
         <div className="miss-totals">

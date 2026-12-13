@@ -1,0 +1,238 @@
+.pause-report {
+  font-variant-numeric: tabular-nums;
+}
+.pause-counts {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 20px;
+}
+.pause-counts strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 19px;
+}
+.pause-filters {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1.25fr 0.9fr 1fr;
+  gap: 8px;
+}
+.pause-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.pause-queue {
+  position: sticky;
+  top: 62px;
+  display: grid;
+  gap: 8px;
+}
+.pause-scroll {
+  max-height: clamp(250px, 92dvh - 262px, 650px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 3px;
+}
+.pause-scroll .pause-row {
+  background: var(--panel);
+  padding: 10px 12px;
+  gap: 4px;
+}
+.pause-row > span:nth-child(2) {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pause-scroll .pause-row[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.pause-report [data-status='ready'] {
+  color: var(--good);
+}
+.pause-report [data-status='review'] {
+  color: var(--accent);
+}
+.pause-report [data-status='blocked'] {
+  color: var(--danger);
+}
+.pause-queue,
+.pause-focus {
+  scroll-margin-top: 60px;
+}
+.pause-report .pause-back {
+  display: none;
+}
+.pause-detail {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.pause-detail .wf-between .mono {
+  display: block;
+}
+.pause-script {
+  font-size: 15px;
+}
+.pause-verdict {
+  color: var(--muted);
+}
+.pause-player,
+.pause-checks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.pause-report details {
+  border-bottom: 0;
+  padding-block: 6px 0;
+}
+.pause-report summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pause-detail summary:hover {
+  color: var(--text);
+}
+.pause-player .mono {
+  background: var(--raised);
+  border-radius: 5px;
+  padding: 3px 6px;
+}
+.pause-lane {
+  display: grid;
+  grid-template-columns: 45px minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 8px;
+}
+.pause-lane .btn {
+  font-size: 12px;
+  padding-inline: 8px;
+}
+.pause-wave {
+  --lane: #b4c3d6;
+  position: relative;
+  height: 50px;
+  background: var(--bg);
+  border-radius: 7px;
+  overflow: hidden;
+  cursor: crosshair;
+}
+.pause-lane + .pause-lane .pause-wave {
+  --lane: var(--good);
+}
+.pause-wave i,
+.pause-wave b {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+}
+.pause-wave i {
+  background: #ff8c8c42;
+  border-inline: 1px solid #ff8c8c80;
+}
+.pause-wave b {
+  width: 2px;
+  background: var(--accent);
+}
+.pause-swatch {
+  display: inline-block;
+  height: 9px;
+  width: 9px;
+  border-radius: 2px;
+  background: #ff8c8c99;
+}
+.pause-controls audio {
+  flex: 1;
+  min-width: min(218px, 100%);
+  height: 32px;
+}
+.pause-checks table {
+  width: 100%;
+  text-align: right;
+  border-collapse: collapse;
+}
+.pause-checks :is(th, td) {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.pause-checks th {
+  font-weight: 400;
+  color: var(--muted);
+}
+.pause-checks th:first-child {
+  text-align: left;
+}
+.pause-checks thead {
+  background: var(--raised);
+  font-size: 12px;
+}
+.pause-checks td {
+  white-space: nowrap;
+}
+.pause-checks > .wf-actions {
+  gap: 4px 14px;
+}
+.pause-checks details small {
+  display: block;
+}
+@media (min-width: 761px) and (max-width: 895px), (max-width: 540px) {
+  .pause-lane {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 5px;
+  }
+  .pause-wave {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+}
+@media (max-width: 760px) {
+  .pause-report .pause-back {
+    display: flex;
+    margin-top: 8px;
+    width: 100%;
+  }
+  .pause-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pause-filters input {
+    grid-column: 1/-1;
+  }
+  .pause-workbench {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .pause-queue {
+    position: static;
+  }
+  .pause-scroll {
+    max-height: clamp(150px, 24dvh, 280px);
+  }
+  .pause-counts {
+    gap: 8px;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .pause-counts > div {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .pause-counts strong {
+    font-size: 16px;
+  }
+  .pause-detail {
+    padding: 10px;
+  }
+  .pause-checks :is(th, td) {
+    padding: 4px;
+  }
+}

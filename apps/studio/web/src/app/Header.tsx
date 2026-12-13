@@ -12,6 +12,7 @@ import {
   Clapperboard,
   MicVocal,
   ScanFace,
+  SplitSquareHorizontal,
 } from 'lucide-react'
 import { useStudio } from './store'
 import { useGameStatus } from '@/features/workflow'
@@ -77,6 +78,10 @@ export function Header() {
               <button onClick={() => go('matches')}>
                 <ScanFace />
                 Сходство с оригиналом
+              </button>
+              <button onClick={() => go('pauses')}>
+                <SplitSquareHorizontal />
+                Синхронизация пауз
               </button>
               {info.leads && (
                 <button onClick={() => go('leads')}>

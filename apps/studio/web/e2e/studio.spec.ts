@@ -75,7 +75,7 @@ async function fixture(page: Page) {
         { id: 'b', bank: 'cafe', start: 3500, end: 5200, role: 'jason', tag: 'angry', text: 'Куда?' },
       ],
     }
-    if (op === 'audio' || op === 'sceneAudio') {
+    if (op === 'audio' || op === 'sceneAudio' || op === 'pauseAudio') {
       const wav = Buffer.alloc(96044)
       wav.write('RIFF')
       wav.writeUInt32LE(wav.length - 8, 4)
@@ -89,6 +89,16 @@ async function fixture(page: Page) {
       wav.writeUInt16LE(16, 34)
       wav.write('data', 36)
       wav.writeUInt32LE(wav.length - 44, 40)
+      if (op === 'pauseAudio') {
+        const after = route.request().postDataJSON().variant.startsWith('after')
+        for (let i = 0; i < 48000; i++) {
+          if (after && i > 14000 && i < 22900) continue
+          wav.writeInt16LE(
+            26000 * Math.sin(i / 980) * Math.sin(i / 1900) * Math.sin(i / 50),
+            44 + i * 2,
+          )
+        }
+      }
       return route.fulfill({ contentType: 'audio/wav', body: wav })
     }
     if (op === 'save') drafts[id] = draft
@@ -246,4 +256,163 @@ test('кат-сцены открываются, ищутся по роли и п
     .toBeGreaterThan(0)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+const pauseRows = Array.from({ length: 28 }, (_, i) => ({
+  id: String(i + 1),
+  label: i ? 'INTRO_IG_' + i : 'PATROL',
+  speaker: i ? 'Люсия' : 'Патруль',
+  text: lines[i % 3].ru,
+  kind: i ? 'story' : 'patrol',
+  durationMs: 1000,
+  lossMs: i ? 190 - i : 300,
+  pauses: [
+    { startMs: 300, endMs: 470 },
+    { startMs: 800, endMs: 850 },
+  ],
+  status: i ? 'ready' : 'blocked',
+  hash: i ? 'fixed' : null,
+  reason: i ? 'Слова сохранены, пересечений с паузами нет' : 'Недостаточно места для слов',
+  afterLossMs: 0,
+  speed: 1.12,
+  before: lines[i % 3].ru,
+  beforeGame: 'Минуту',
+  after: lines[i % 3].ru,
+  afterGame: lines[i % 3].ru,
+  wordScore: 100,
+  gameScore: 50,
+  afterScore: 100,
+  afterGameScore: 100,
+  pauseScore: 78,
+  afterPauseScore: 100,
+  voiceScore: 81,
+  emotionScore: 93,
+  neighbours: [{ id: '3', label: 'INTRO_3', dubbed: false }],
+}))
+
+test('паузы в студии, сравнение в игре и переход к реплике', async ({ page }, testInfo) => {
+  test.skip(live, 'Только изолированный каталог')
+  const errors: string[] = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  const variants = new Set<string>()
+  await fixture(page)
+  await page.route('**/api', async (route) => {
+    const body = route.request().postDataJSON()
+    if (body.op === 'pauses')
+      return route.fulfill({
+        json: { version: 1, run: 'abc', scanned: 420, rows: pauseRows, stale: true },
+      })
+    if (body.op === 'pauseAudio' && body.id === '2' && body.run === 'abc') variants.add(body.variant)
+    return route.fallback()
+  })
+  await page.goto('/')
+  await page.getByTitle('Анализ').click()
+  await page.getByRole('button', { name: 'Синхронизация пауз' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Синхронизация пауз' })
+  const track = dialog.getByRole('region', { name: 'Сравнить озвучку' })
+  await expect(dialog.getByText('1–25 из 28')).toBeVisible()
+  await expect(dialog.getByText(/Подключённый пакет изменился/)).toBeVisible()
+  await expect(dialog.getByRole('article')).toContainText('INTRO_IG_1')
+  await track.locator('audio').evaluate((el: HTMLAudioElement) => {
+    el.muted = true
+  })
+  for (const name of [
+    'Оригинал',
+    'До · Целиком',
+    'До · Как в игре',
+    'После · Целиком',
+    'После · Как в игре',
+  ]) {
+    const play = track.getByRole('button', { name, exact: true })
+    await play.click()
+    await expect(play).toHaveAttribute('aria-pressed', 'true')
+    await expect
+      .poll(() => track.locator('audio').evaluate((el: HTMLAudioElement) => el.currentTime))
+      .toBeGreaterThan(0)
+  }
+  expect([...variants].sort()).toEqual(['after', 'afterGame', 'before', 'beforeGame', 'original'])
+  await dialog.screenshot({ path: testInfo.outputPath('pauses.png') })
+  await dialog.getByRole('button', { name: 'Следующая страница' }).click()
+  await expect(dialog.getByText('26–28 из 28')).toBeVisible()
+  await expect(track.locator('audio')).not.toHaveAttribute('src', /^blob:/)
+  await dialog.getByLabel('Риск потери звука').selectOption('250')
+  await expect(dialog.getByText('1–1 из 1')).toBeVisible()
+  await expect(track.getByRole('button', { name: /После/ })).toHaveCount(0)
+  await dialog.getByLabel('Найти дубль с паузами').fill('другая фраза')
+  await dialog.getByRole('button', { name: 'Сбросить фильтры' }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await dialog.locator('.pause-row').first().click()
+  await track.locator('audio').evaluate((el: HTMLAudioElement) => {
+    el.muted = true
+  })
+  await track.getByRole('button', { name: 'После · Целиком' }).click()
+  await expect(track.locator('audio')).toHaveAttribute('src', /^blob:/)
+  await track.getByRole('button', { name: 'До · Целиком' }).click()
+  await expect(track.locator('audio')).toHaveAttribute('src', /^blob:/)
+  await track.getByRole('button', { name: 'До · Как в игре' }).click()
+  await expect(track.locator('audio')).toHaveAttribute('src', /^blob:/)
+  await dialog.screenshot({ path: testInfo.outputPath('pauses-phone.png') })
+  await dialog.getByText('Что услышал GigaAM').click()
+  await expect(dialog.getByRole('article')).toContainText('Минуту')
+  await dialog.getByRole('button', { name: 'К списку реплик' }).click()
+  await expect(dialog.getByRole('region', { name: 'Очередь проверки пауз' })).toBeInViewport()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await dialog.getByRole('button', { name: 'Открыть реплику' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByLabel('Русский текст')).toHaveValue(lines[1].ru)
+  expect(errors).toEqual([])
+})
+
+test('паузы из игры, запуск по подтверждению и смена отчёта после проверки', async ({ page }) => {
+  test.skip(live, 'Только изолированный каталог')
+  await fixture(page)
+  let submitted = 0
+  let done = false
+  await page.route('**/api', async (route) => {
+    const { op } = route.request().postDataJSON()
+    if (op === 'pauses')
+      return route.fulfill({
+        json: {
+          version: 1,
+          run: done ? 'abc' : '',
+          scanned: 40,
+          rows: done ? pauseRows.slice(0, 1) : [],
+          stale: false,
+        },
+      })
+    if (op === 'pauseRun') {
+      submitted++
+      return route.fulfill({ json: 'exam' })
+    }
+    if (op === 'jobs' && submitted)
+      return route.fulfill({
+        json: [
+          {
+            key: 'exam',
+            title: 'Синхронизация по паузам',
+            state: done ? 'done' : 'running',
+            message: 'Сверка слов',
+          },
+        ],
+      })
+    return route.fallback()
+  })
+  await page.goto('/')
+  await page.getByTitle('В игре', { exact: true }).first().click()
+  await page.getByRole('button', { name: 'Синхронизация пауз' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Синхронизация пауз' })
+  await expect(dialog.getByText(/Студия найдёт/)).toBeVisible()
+  const start = dialog.getByRole('button', { name: 'Синхронизировать и проверить' })
+  page.once('dialog', (d) => d.dismiss())
+  await start.click()
+  expect(submitted).toBe(0)
+  page.once('dialog', (d) => d.accept())
+  await start.click()
+  await expect(dialog.getByRole('button', { name: 'В работе…' })).toBeDisabled()
+  await expect(dialog.getByText('Сверка слов')).toBeVisible()
+  done = true
+  await expect(dialog.getByText('1–1 из 1')).toBeVisible({ timeout: 9000 })
+  await expect(start).toBeEnabled()
+  expect(submitted).toBe(1)
 })
