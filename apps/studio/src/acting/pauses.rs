@@ -43,15 +43,14 @@ pub(super) fn windows(route: &Route, original: &[i16]) -> Vec<Span> {
 
 fn trim(pcm: &[i16], a: usize, b: usize) -> Span {
     let sl = &pcm[a..b];
-    let left = sl
-        .iter()
-        .position(|v| v.unsigned_abs() > 115)
-        .unwrap_or(sl.len());
-    let right = sl
-        .iter()
-        .rposition(|v| v.unsigned_abs() > 115)
-        .map_or(0, |i| i + 1);
-    a + left.saturating_sub(10 * MS)..a + (right + 15 * MS).min(sl.len())
+    // Ignore isolated clicks in the MP3 padding. Keep some room around
+    // unvoiced consonants for the short crossfade in render().
+    let frame = 2 * MS;
+    let Some(left) = sl.chunks(frame).position(|s| rms(s) >= 60.) else {
+        return a..a;
+    };
+    let right = sl.chunks(frame).rposition(|s| rms(s) >= 60.).unwrap();
+    a + (left * frame).saturating_sub(7 * MS)..a + ((right + 1) * frame + 9 * MS).min(sl.len())
 }
 
 // A long generated breath can use up both speech windows. Shorten only
@@ -92,34 +91,58 @@ pub(super) fn compact(input: &[i16], words: &mut [asr::Word]) -> Vec<i16> {
     pcm
 }
 
+// ASR word boundaries can be off by a consonant. A short energy minimum
+// often falls inside a stop such as "т". Prefer a whole quiet interval
+// between words. Do not invent a split in continuous speech.
+fn word_cuts(pcm: &[i16], words: &[asr::Word]) -> Vec<usize> {
+    let step = 2 * MS;
+    let mut gaps = vec![];
+    let mut start = 0;
+    for (i, frame) in pcm.chunks(step).enumerate() {
+        if rms(frame) < 112. {
+            continue;
+        }
+        let end = i * step;
+        if start > 0 && end - start >= 32 * MS {
+            gaps.push(start..end);
+        }
+        start = end + frame.len();
+    }
+    let mut cuts = vec![0];
+    for pair in words.windows(2) {
+        let mid = ((pair[0].end + pair[1].start) * 24000.) as usize;
+        let best = gaps
+            .iter()
+            .map(|gap| (gap.start + gap.len() / 2, gap.len()))
+            .filter(|&(at, len)| {
+                at > cuts[cuts.len() - 1] + 70 * MS
+                    && at.abs_diff(mid) <= if len >= 60 * MS { 225 * MS } else { 100 * MS }
+            })
+            .min_by_key(|&(at, len)| at.abs_diff(mid) + 4 * (80 * MS).saturating_sub(len));
+        if let Some((at, _)) = best {
+            cuts.push(at);
+        }
+    }
+    cuts.push(pcm.len());
+    cuts
+}
+
 pub(super) fn plan(
     pcm: &[i16],
     words: &[asr::Word],
     slots: &[Span],
     max: f64,
 ) -> Option<Vec<(Span, Span)>> {
-    let mut cuts = vec![0];
-    for pair in words.windows(2) {
-        let middle = ((pair[0].end + pair[1].start) * 24000.) as usize;
-        let lo = middle.saturating_sub(155 * MS).max(15 * MS);
-        let hi = (middle.saturating_add(155 * MS)).min(pcm.len().saturating_sub(15 * MS));
-        let score = |i: usize| rms(&pcm[i - 7 * MS..i + 7 * MS]) + i.abs_diff(middle) as f64 / 92.;
-        if let Some(i) = (lo..hi)
-            .step_by(2 * MS)
-            .min_by(|&a, &b| score(a).total_cmp(&score(b)))
-            && score(i) < 285.
-            && i > cuts.last()? + 70 * MS
-        {
-            cuts.push(i);
-        }
-    }
-    cuts.push(pcm.len());
+    let cuts = word_cuts(pcm, words);
     let mut states = vec![(f64::INFINITY, vec![]); cuts.len()];
     states[0].0 = 0.;
     for slot in slots {
         let mut next = states.clone();
         for path in &mut next {
-            path.0 += 0.7 + slot.len() as f64 / 48000.;
+            // It is especially audible when the actor waits several seconds
+            // before starting. Prefer using the opening slot when possible.
+            let delay = if path.1.is_empty() { 1.5 } else { 0. };
+            path.0 += 0.7 + delay + slot.len() as f64 / 48000.;
         }
         for (i, (cost, path)) in states.iter().enumerate().filter(|(_, p)| p.0.is_finite()) {
             for j in i + 1..cuts.len() {
@@ -127,7 +150,7 @@ pub(super) fn plan(
                 if src.len() < 80 * MS {
                     continue;
                 }
-                let ratio = src.len() as f64 / (slot.len() - 12 * MS) as f64;
+                let ratio = src.len() as f64 / (slot.len() - 8 * MS) as f64;
                 if ratio > max {
                     break;
                 }
@@ -147,6 +170,35 @@ pub(super) fn plan(
     }
     let (cost, path) = states.pop()?;
     cost.is_finite().then_some(path)
+}
+
+// The editor may mark exact source ranges for particularly short lines.
+// Require the original order, a fixed number of windows and the same
+// speed ceiling as the automatic alignment. [0, 0] leaves a slot silent.
+pub(super) fn manual(
+    ranges: &[[usize; 2]],
+    samples: usize,
+    slots: &[Span],
+    max: f64,
+) -> Result<Vec<(Span, Span)>> {
+    ensure!(ranges.len() == slots.len(), "Проверь число окон");
+    let mut parts = vec![];
+    let mut end = 0;
+    for (&[a, b], slot) in ranges.iter().zip(slots) {
+        if [a, b] == [0, 0] {
+            continue;
+        }
+        ensure!(end <= a && a < b && b <= samples / MS, "Границы фрагмента");
+        let src = a * MS..b * MS;
+        ensure!(
+            src.len() >= 80 * MS && src.len() as f64 <= max * slot.len() as f64,
+            "Фрагмент не помещается в окно"
+        );
+        end = b;
+        parts.push((src, slot.clone()));
+    }
+    ensure!(!parts.is_empty(), "Пустой монтаж");
+    Ok(parts)
 }
 
 pub(super) fn render(
@@ -409,6 +461,53 @@ mod tests {
         assert_eq!(windows(&route, &original), vec![0..47000]);
         original[14088..28488].fill(0);
         assert_eq!(windows(&route, &original), vec![0..14088, 28488..47000]);
+    }
+
+    #[test]
+    fn start_in_the_opening_slot_when_a_small_speedup_is_enough() {
+        let pcm = vec![900; 48000];
+        let slots = [0..42000, 112000..160000];
+        let path = plan(&pcm, &[], &slots, 1.25).unwrap();
+        assert_eq!(path[0].1, slots[0]);
+    }
+
+    #[test]
+    fn manual_cuts_cannot_overlap_or_speed_through_a_pause() -> Result<()> {
+        let slots = [0..48000, 64000..112000];
+        let cut = |ranges: &[[usize; 2]]| manual(ranges, 3 * 48000, &slots, 1.25);
+        assert_eq!(cut(&[[10, 1040], [0, 0]])?.len(), 1);
+        for ranges in [
+            [[0, 0], [0, 0]],
+            [[0, 900], [890, 1780]],
+            [[0, 1251], [0, 0]],
+            [[0, 1200], [2000, usize::MAX]],
+            [[0, 300], [320, 220]],
+        ] {
+            assert!(cut(&ranges).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_inside_a_word_is_not_a_gap() {
+        let mut pcm = vec![5000; 1000 * MS];
+        let words = [
+            asr::Word {
+                text: "я".into(),
+                start: 0.1,
+                end: 0.5,
+            },
+            asr::Word {
+                text: "там".into(),
+                start: 0.5,
+                end: 0.9,
+            },
+        ];
+        pcm[490 * MS..510 * MS].fill(0);
+        assert_eq!(word_cuts(&pcm, &words), [0, pcm.len()]);
+        pcm[330 * MS..410 * MS].fill(0);
+        assert_eq!(word_cuts(&pcm, &words), [0, 370 * MS, pcm.len()]);
+        assert!(trim(&[0; 4800], 0, 4800).is_empty());
     }
 
     #[test]

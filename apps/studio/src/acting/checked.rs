@@ -7,6 +7,21 @@ use voice_core::audio;
 use voice_live::{Table, atomic, index};
 use voice_speech::asr;
 
+pub(super) fn ranges(dir: &Path, id: &str, digest: &str) -> Result<Value> {
+    let path = dir.join(format!("cuts/{id}.json"));
+    if !path.try_exists()? {
+        return Ok(Value::Null);
+    }
+    let edit: Value = serde_json::from_slice(&voice_live::bounded(&path, 32 << 10)?)?;
+    ensure!(
+        edit["source"] == digest,
+        "Монтаж относится к другому дублю {id}"
+    );
+    let spans: Vec<[usize; 2]> = serde_json::from_value(edit["ranges"].clone())?;
+    ensure!(!spans.is_empty(), "Пустой монтаж {id}");
+    Ok(json!(spans))
+}
+
 pub(super) fn fit(
     st: &Studio,
     dir: &Path,
@@ -34,12 +49,22 @@ pub(super) fn fit(
     let model = st.config.root.join("gigaam");
     let mut before = asr::transcribe(&model, &inp, text)?;
     row["before"] = json!(before.text);
-    let mut src = pauses::compact(&pcm, &mut before.words);
-    src.resize(src.len().max(len), 0);
-    let Some(pieces) = pauses::plan(&src, &before.words, &windows, 1.25) else {
-        row["reason"] = json!("pace");
-        return Ok(row);
+    let edits = dir.join(format!("cuts/{id}.json"));
+    let (mut src, pieces) = if kind == "mp3" && edits.try_exists()? {
+        let hash = blake3::hash(&fs::read(raw)?).to_string();
+        let marks: Vec<[usize; 2]> = serde_json::from_value(ranges(dir, id, &hash)?)?;
+        let pieces = pauses::manual(&marks, pcm.len(), &windows, 1.25)?;
+        row["ranges"] = json!(marks);
+        (pcm, pieces)
+    } else {
+        let src = pauses::compact(&pcm, &mut before.words);
+        let Some(pieces) = pauses::plan(&src, &before.words, &windows, 1.25) else {
+            row["reason"] = json!("pace");
+            return Ok(row);
+        };
+        (src, pieces)
     };
+    src.resize(src.len().max(len), 0);
     let Some((mut out, rate)) = pauses::render(tmp, &src, pieces, 1.25)? else {
         row["reason"] = json!("length");
         return Ok(row);
@@ -134,10 +159,16 @@ pub(super) fn check(st: &Studio, dir: &Path) -> Result<()> {
         let file = folder.join(format!("{id}.json"));
         let src = base.with_extension("mp3");
         let digest = blake3::hash(&fs::read(&src)?).to_string();
-        let data = if file.try_exists()? {
+        let desired = ranges(dir, id, &digest)?;
+        let cached = if file.try_exists()? {
             let prev: Value = serde_json::from_slice(&fs::read(&file)?)?;
             ensure!(prev["source"] == digest && prev["text"] == t.text);
-            prev
+            (prev["ranges"] == desired).then_some(prev)
+        } else {
+            None
+        };
+        let data = if let Some(report) = cached {
+            report
         } else {
             if !voice_live::index_path(st, id)?.try_exists()? {
                 continue;
@@ -149,6 +180,10 @@ pub(super) fn check(st: &Studio, dir: &Path) -> Result<()> {
                     continue;
                 }
             };
+            ensure!(
+                item["ranges"] == desired,
+                "Монтаж изменился во время проверки {id}"
+            );
             item["source"] = json!(digest);
             item["role"] = json!(t.role);
             item["label"] = json!(row.label);
@@ -619,6 +654,24 @@ pub(super) fn install(st: &Studio, dir: &Path, apply: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_cut_belongs_only_to_its_original_recording() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let id = "a".repeat(24);
+        let hash = "b".repeat(64);
+        let spans = json!([[17, 325]]);
+        assert!(ranges(root, &id, &hash)?.is_null());
+        fs::create_dir(root.join("cuts"))?;
+        let file = root.join(format!("cuts/{id}.json"));
+        save(&file, &json!({"source":hash,"ranges":spans}))?;
+        assert_eq!(ranges(root, &id, &hash)?, spans);
+        assert!(ranges(root, &id, &"c".repeat(64)).is_err());
+        save(&file, &json!({"source":hash,"ranges":[]}))?;
+        assert!(ranges(root, &id, &hash).is_err());
+        Ok(())
+    }
+
     #[test]
     fn approval_is_explicit_and_versioned() -> Result<()> {
         let id = "d".repeat(24);
