@@ -180,6 +180,14 @@
   padding-right: 6px;
   font-size: 14px;
 }
+.wf select.miss-build {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.miss-origins {
+  overflow-wrap: anywhere;
+}
 .wf .miss-open {
   display: grid;
   text-align: left;

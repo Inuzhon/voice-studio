@@ -4,7 +4,7 @@ import { api } from '@/shared/api'
 import { useStudio, notice } from '@/app/store'
 import { goToLine, useTask } from '../shared/useTask'
 import { useQuery } from '../shared/useQuery'
-import { Misses } from './Misses'
+import { Misses, type BuildStatus } from './Misses'
 import { actions, canPublish, type GameEvent, type LiveStatus } from './types'
 import { useGame } from './useGameStatus'
 import { Session } from './Session'
@@ -41,6 +41,7 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
   const setDialog = useStudio((s) => s.setDialog)
   const take = useStudio((s) => s.take)
   const [expanded, setExpanded] = useState(gaps)
+  const [build, setBuild] = useState<BuildStatus>()
   const [version, setVersion] = useState(0)
   const { busy, run } = useTask()
   const id = row?.id
@@ -53,6 +54,7 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
   )
   const { events, failed } = useGame()
   const latest = events ?? state
+  const slice = expanded ? build : undefined
   const last = latest?.last
   const refresh = () => {
     setVersion((n) => n + 1)
@@ -110,12 +112,17 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
             </strong>
           </div>
           <div>
-            <small>Без подмены</small>
-            <strong>{latest?.waiting?.toLocaleString('ru-RU') ?? '—'}</strong>
+            <small>{slice ? 'Без подмены в отборе' : 'Без подмены'}</small>
+            <strong>{(slice?.remaining ?? latest?.waiting)?.toLocaleString('ru-RU') ?? '—'}</strong>
           </div>
           <div>
-            <small>Подключено дублей</small>
-            <strong>{latest?.publishedTotal?.toLocaleString('ru-RU') ?? '—'}</strong>
+            <small>{slice?.published !== undefined ? 'Дублей в сборке' : 'Подключено дублей'}</small>
+            <strong>
+              {(slice?.published !== undefined
+                ? slice.published
+                : latest?.publishedTotal
+              )?.toLocaleString('ru-RU') ?? '—'}
+            </strong>
           </div>
         </div>
       )}
@@ -140,6 +147,7 @@ export function Live({ gaps = false }: { gaps?: boolean }) {
         {expanded && (
           <Misses
             session={latest?.session}
+            onBuild={setBuild}
             eventKey={[
               version,
               latest?.session?.pid,

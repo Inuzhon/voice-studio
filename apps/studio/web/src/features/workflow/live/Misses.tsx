@@ -28,6 +28,19 @@ const groups: Record<string, string> = {
   scene: 'Катсцены',
   unknown: 'Вне каталога',
 }
+const editions: Record<string, string> = {
+  live: 'Основная',
+  pause: 'Паузы',
+  retake: 'Перезапись',
+  stream: 'Выпуск',
+  pack: 'Пакет',
+}
+function edition(id: string) {
+  const [kind, name] = id.split(':')
+  return [editions[kind] ?? kind, name].filter(Boolean).join(' · ')
+}
+
+export type BuildStatus = { remaining: number; published?: number | null }
 
 function key(pid: number, session: number | null | undefined) {
   return [pid, session ?? 0].join('/')
@@ -44,7 +57,15 @@ function voiceName(name?: string) {
   return title + ' № ' + Number(parts[1])
 }
 
-export function Misses({ eventKey, session }: { eventKey: string; session?: GameEvents['session'] }) {
+export function Misses({
+  eventKey,
+  session,
+  onBuild,
+}: {
+  eventKey: string
+  session?: GameEvents['session']
+  onBuild: (summary?: BuildStatus) => void
+}) {
   const { busy, run } = useTask()
   const { play, playing, stop } = useSample()
   const role = useStudio((s) => s.info?.team.me.role)
@@ -53,6 +74,7 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
   const [lastHidden, setLastHidden] = useState<MissLog['items'][number]>()
   const [picked, setPicked] = useState(false)
   const [group, setGroup] = useState('')
+  const [build, setBuild] = useState('')
   const [order, setOrder] = useState('frequency')
   const [unresolved, setUnresolved] = useState(true)
   const [selected, setSelected] = useState('')
@@ -81,6 +103,7 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
         missing: true,
         ...(markedIds.current.length && { ids: markedIds.current }),
         ...(selection && { pid, session_ms }),
+        ...(build && { build }),
         unresolved,
         order,
         group,
@@ -90,8 +113,18 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
         limit: 50,
       })
       return response.missing
-    }, [unresolved, selection, search, offset, order, group, picked]),
+    }, [unresolved, selection, search, offset, order, group, picked, build]),
   )
+  useEffect(() => {
+    onBuild(
+      build && log
+        ? {
+            remaining: log.remaining,
+            published: build === 'live' ? undefined : (log.buildPublished ?? null),
+          }
+        : undefined,
+    )
+  }, [build, log, onBuild])
   const previous = useRef(eventKey)
   useEffect(() => {
     if (previous.current !== eventKey) {
@@ -115,9 +148,40 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
         reload()
       }
     })
-  const sessions = (log?.sessions ?? []).filter((s) => key(s.pid, s.session_ms) !== current)
+  const builds = log?.builds ?? []
+  const showBuilds = builds.length > 1 || !!build || builds.some((b) => b.id !== 'live')
+  const showCurrent =
+    !!current &&
+    (!build || build === 'live' || log?.sessions.some((s) => key(s.pid, s.session_ms) === current))
+  const sessions = (log?.sessions ?? []).filter(
+    (s) => !showCurrent || key(s.pid, s.session_ms) !== current,
+  )
+  const failed = builds.filter((b) => b.failed).map((b) => edition(b.id))
   return (
     <>
+      {showBuilds && (
+        <select
+          aria-label="Сборка озвучки"
+          className="miss-build"
+          value={build}
+          onChange={(e) => {
+            stop()
+            setBuild(e.target.value)
+            setSelected('')
+            setOffset(0)
+          }}
+        >
+          <option value="">Все сборки · без повторного учёта копий</option>
+          {build && !builds.some((b) => b.id === build) && (
+            <option value={build}>{edition(build)}</option>
+          )}
+          {builds.map((b) => (
+            <option key={b.id} value={b.id}>
+              {edition(b.id)} · × {b.total}
+            </option>
+          ))}
+        </select>
+      )}
       <div className="wf-grid miss-filters">
         <select
           aria-label="Порядок пропусков"
@@ -156,7 +220,7 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
           }}
         >
           <option value="">Все сеансы</option>
-          {current && (
+          {showCurrent && (
             <option value="current">
               {session?.connected ? 'Текущий' : 'Последнее подключение'} · PID {session?.pid}
             </option>
@@ -171,6 +235,9 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
             return (
               <option key={value} value={value}>
                 {timestamp((s.session_ms || s.at_ms) / 1000)} · PID {s.pid} · × {s.total}
+                {!build && showBuilds && s.builds?.length
+                  ? ' · ' + s.builds.map(edition).join(', ')
+                  : ''}
               </option>
             )
           })}
@@ -253,6 +320,22 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
       {log && (
         <>
           {log.skipped > 0 && <p className="warn">Повреждённых записей в журнале · {log.skipped}</p>}
+          {failed.length > 0 && (
+            <p className="warn">
+              Часть истории может отсутствовать. Не удалось прочитать журнал · {failed.join(', ')}
+            </p>
+          )}
+          {log.buildError && (
+            <p className="warn">
+              Не удалось проверить дубли этой сборки. Сейчас учитывается только основная таблица.
+            </p>
+          )}
+          {log.buildMissing && <p className="warn">Сборка больше не найдена. Выбери другой журнал.</p>}
+          {build && build !== 'live' && log.buildPublished != null && (
+            <small>
+              Подмены проверены по выбранной сборке и основной таблице. Очередь озвучки общая.
+            </small>
+          )}
           {log.discovery && <p className="warn">{log.discovery}</p>}
           {log.sceneError && <p className="warn">Не удалось прочитать список катсцен.</p>}
           {!log.unique ? (
@@ -274,6 +357,10 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
               const ambient = item.label?.startsWith('AMBIENT_')
               const decoding = item.recognition === 'pending'
               const checked = batch.marked.has(item.id)
+              const sources =
+                item.builds?.map(
+                  (b) => edition(b.id) + (item.builds!.length > 1 ? ' × ' + b.count : ''),
+                ) ?? []
               const content = (
                 <>
                   <div className="wf-between">
@@ -281,13 +368,27 @@ export function Misses({ eventKey, session }: { eventKey: string; session?: Game
                       <b className="miss-count">× {item.count}</b> {title} ·{' '}
                       {timestamp(item.at_ms / 1000)}
                     </small>
-                    {resolved.has(item.id) && <span className="good">Дубль подключён</span>}
+                    {resolved.has(item.id) && (
+                      <span className="good">
+                        {build && build !== 'live'
+                          ? item.inBuild
+                            ? 'В сборке'
+                            : 'В основной таблице'
+                          : 'Дубль подключён'}
+                      </span>
+                    )}
                   </div>
                   <span>
                     {item.text ||
                       item.en ||
                       (ambient ? 'Послушать и подготовить перевод' : 'Русский текст отсутствует')}
                   </span>
+                  {!build && showBuilds && sources.length > 0 && (
+                    <small className="miss-origins" title={sources.join(' · ')}>
+                      {sources.slice(0, 2).join(' / ')}
+                      {sources.length > 2 && ' +' + (sources.length - 2)}
+                    </small>
+                  )}
                   <small className="mono" title={item.label || item.id}>
                     {ambient
                       ? [voiceName(item.speaker), item.label?.split('_').at(-1)]

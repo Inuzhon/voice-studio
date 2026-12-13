@@ -47,7 +47,11 @@ export interface MissLog {
   selection?: Record<string, { pick: boolean; recognize: boolean } | null>
   selected: number
   discovery?: string
-  sessions: Array<{ pid: number; session_ms: number; total: number; at_ms: number }>
+  builds?: Array<{ id: string; total: number; at_ms: number; failed: boolean }>
+  buildError?: boolean
+  buildMissing?: boolean
+  buildPublished?: number | null
+  sessions: Array<{ pid: number; session_ms: number; total: number; at_ms: number; builds?: string[] }>
   offset: number
   limit: number
   matched: number
@@ -61,6 +65,9 @@ export interface MissLog {
     id: string
     at_ms: number
     count: number
+    builds?: Array<{ id: string; count: number; at_ms: number }>
+    inBuild?: boolean
+    inLive?: boolean
     source: 'catalog' | 'unknown' | 'opening'
     group: string
     pickedBy?: string | null

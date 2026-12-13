@@ -106,6 +106,104 @@ async function fixture(page: Page) {
   })
   return drafts
 }
+test('пропуски всех сборок сохраняют источник, счётчик и фильтры сеансов', async ({
+  page,
+}, testInfo) => {
+  test.skip(live, 'Только изолированный каталог')
+  await fixture(page)
+  const release = 'stream:story-release-01'
+  const trial = 'pause:ef12345678901234'
+  const at = Date.UTC(2026, 11, 12, 14)
+  const builds = [
+    { id: 'live', total: 3 },
+    { id: trial, total: 2 },
+    { id: release, total: 2 },
+  ]
+  const summary = {
+    waiting: 2,
+    publishedTotal: 305,
+    missingRevision: 'stable',
+    globalIndex: { covered: 1500000 },
+  }
+  await page.route('**/api', async (route) => {
+    const req = route.request().postDataJSON()
+    if (req.op !== 'liveStatus') return route.fallback()
+    if (!req.missing) return route.fulfill({ json: { ...summary, tracked: 3, published: 1 } })
+    const selected = req.build === release
+    const item = {
+      id: '1',
+      text: lines[0].ru,
+      label: 'INTRO_0',
+      source: 'catalog',
+      playable: true,
+      group: 'catalog',
+      count: selected ? 2 : 4,
+      at_ms: at,
+      builds: [
+        { id: 'live', count: 3 },
+        { id: trial, count: 2 },
+      ],
+    }
+    const rows = [
+      { ...item, inBuild: selected },
+      {
+        ...item,
+        id: '2',
+        text: lines[1].ru,
+        label: 'INTRO_1',
+        count: 1,
+        builds: [{ id: release, count: 1 }],
+      },
+    ]
+    const items = selected ? (req.unresolved ? [] : [rows[0]]) : rows
+    const sessions = [{ pid: 42, session_ms: at, at_ms: at, total: 2, builds: [release] }]
+    return route.fulfill({
+      json: {
+        ...summary,
+        missing: {
+          builds,
+          buildPublished: selected ? 345 : null,
+          sessions,
+          selected: 0,
+          offset: 0,
+          limit: 50,
+          remaining: selected ? 0 : 2,
+          unique: selected ? 1 : 2,
+          total: selected ? 2 : 5,
+          matched: items.length,
+          items,
+          resolved: selected ? ['1'] : [],
+          skipped: 0,
+        },
+      },
+    })
+  })
+  await page.goto('/')
+  await page.getByTitle('Пропуски', { exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Пропуски в игре' })
+  const source = dialog.getByLabel('Сборка озвучки')
+  await expect(source).toHaveValue('')
+  await expect(dialog.getByText('Разных пропусков 2 · воспроизведений 5')).toBeVisible()
+  await expect(dialog.locator('.miss-origins').first()).toContainText(
+    'Основная × 3 / Паузы · ef12345678901234 × 2',
+  )
+  await dialog.screenshot({ path: testInfo.outputPath('combined.png') })
+  const selection = dialog.getByLabel('Игровой сеанс')
+  await selection.selectOption('42/' + at)
+  await source.selectOption(release)
+  await expect(selection).toHaveValue('')
+  await expect(dialog.getByText('Для всех записанных пропусков подключены дубли.')).toBeVisible()
+  await expect(dialog.getByText('345', { exact: true })).toBeVisible()
+  await dialog.getByLabel('Только без подмены').uncheck()
+  const row = dialog.locator('.miss-row')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('В сборке')
+  await expect(row.getByRole('button', { name: 'В озвучку', exact: true })).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await dialog.screenshot({ path: testInfo.outputPath('release-mobile.png') })
+})
+
 test('Qwen сохраняет версию из настроек и переключается в записи', async ({ page }) => {
   test.skip(live, 'Только изолированный каталог')
   await fixture(page)
