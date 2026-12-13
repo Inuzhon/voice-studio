@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Перезапись · Прослушивание</title>
+<style>
+:root{color-scheme:dark;--bg:#101215;--line:#353a43;--muted:#a4aebb;--accent:#ffbe52;--good:#5cd9b2}
+*{box-sizing:border-box}body{margin:0 auto;max-width:1180px;padding:24px;color:#eff1f4;background:var(--bg);font:15px/1.5 "Segoe UI",sans-serif}
+header,nav,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:16px}
+h1,h2,p{margin:0}h1{font-size:23px}h2{font-size:clamp(20px,2.1vw,27px);line-height:1.28;margin:14px 0}
+small,.hint{color:var(--muted);font-size:13px}button,input,select{font:inherit;color:inherit;background:#20242a;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:7px 12px}
+button{cursor:pointer}button:disabled{opacity:.42;cursor:default}button:hover:enabled,button.active,:focus-visible{border-color:var(--accent);color:var(--accent)}
+input{flex:1;min-width:170px}main{display:grid;grid-template-columns: minmax(240px,34%) 1fr;gap:18px;margin:17px 0}
+#list{max-height:calc(100vh - 190px);overflow:auto;border-block:1px solid var(--line)}
+#list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;padding:12px}
+#list button.active{background:#292822;box-shadow:inset 3px 0 var(--accent)}
+#list span,#list small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+article{min-width:0;background:#1a1d22;border:1px solid var(--line);border-radius:12px;padding:20px;align-self:start;overflow-wrap:anywhere}
+.good{color:var(--good)}.warn{color:var(--accent)}.bar{margin:14px 0}audio{width:100%;height:37px;display:block;margin:10px 0}
+#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:7px;margin:18px 0}
+#metrics div{background:#24282f;padding:9px 11px;border-radius:8px}b{display:block;font-size:19px}
+section{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}section p+small{display:block;margin-top:8px}
+#choices button{display:block;text-align:left;width:100%;margin:7px 0}#choices small{display:block}
+@media(max-width:750px){body{padding:12px}main{grid-template-columns:1fr;gap:12px}#list{max-height:180px}article{padding:14px}select,input{font-size:16px;max-width:100%}}
+</style>
+<header><h1>Перезапись <small> / Прослушивание</small></h1><span id="counts"></span></header>
+<nav>
+<input id="search" placeholder="Текст, персонаж или метка" aria-label="Поиск">
+<select id="group" aria-label="Группа"><option value="">Все реплики</option><option value="story">Сюжет</option><option value="near">Соседние ответы</option><option value="scene">Сцены</option><option value="other">Каталог и полиция</option></select>
+<select id="status" aria-label="Статус"><option value="ready">Прошли проверку</option><option value="review">На прослушивание</option><option value="blocked">Без замены</option><option value="">Все статусы</option></select>
+</nav>
+<main><div id="list"></div><article>
+<div class="bar" style="margin-top:0"><button id="prev" aria-label="Назад">←</button><button id="next" aria-label="Далее">→</button><small id="pos"></small></div>
+<div id="detail"></div>
+<div class="bar" id="actions"></div>
+<audio id="player" controls preload="none"></audio>
+<small id="now" role="status"></small>
+<div id="metrics"></div>
+<div id="captions"></div>
+<section id="choices"></section>
+</article></main>
+<p class="hint">Стрелки ↑ ↓ листают список. Клавиши 1, 2 и 3 включают оригинал, прежний звук в игре и лучший вариант. Оценки помогают сравнить дубли одной реплики. Эта страница не меняет пакет в игре.</p>
+<script type="application/json" id="data">RETAKE_JSON</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const {rows,base}=JSON.parse($('data').textContent)
+const player=$('player'), validHash=h=>/^[a-f0-9]{64}$/.test(h)
+const groups=r=>r.neighbour?'near':['story','scene'].includes(r.kind)?r.kind:'other'
+const sourceName=r=>r.neighbour?'Соседний ответ':r.kind==='scene'?'Сцена':r.kind==='story'?'Сюжет':'Каталог и полиция'
+const tag=r=>r.status==='ready'?'✓ Проверено':r.status==='review'?'На прослушивание':'Без замены'
+const add=(el,type,value,css='')=>{const x=document.createElement(type);x.className=css;x.textContent=value;el.append(x);return x}
+const fmt=(n,end='%')=>Number.isFinite(n)?Number(n.toFixed(1)).toLocaleString('ru-RU')+end:'—'
+const count=rows.filter(r=>r.status==='ready')
+$('counts').textContent=count.filter(r=>!r.neighbour).length+' исправлений · '+count.filter(r=>r.neighbour).length+' новых ответов'
+if(!count.length)$('status').value=''
+let visible=[],index=0
+function stop(){player.pause();player.removeAttribute('src');player.load();$('now').textContent=''}
+function play(src,title){
+  player.src=src
+  $('now').textContent=title
+  player.play().catch(e=>{if(e.name!=='AbortError')$('now').textContent='Запись недоступна. Откройте страницу из исходной папки.'})
+}
+function show(next){
+  stop()
+  index=next
+  const r=visible[index], id=r?.id
+  for(const key of ['detail','metrics','actions','choices','captions'])$(key).replaceChildren()
+  $('prev').disabled=!index
+  $('next').disabled=index>=visible.length-1
+  $('pos').textContent=r?(index+1)+' из '+visible.length:'Нет совпадений'
+  $('choices').hidden=true
+  if(!r || !/^[a-f0-9]{24}$/.test(id) || !/^[a-f0-9]{16}$/.test(base))return
+  $('list').querySelector('.active')?.classList.remove('active')
+  const current=$('list').children[index]
+  current.classList.add('active')
+  current.scrollIntoView({block:'nearest'})
+  const prefix='../../pause-sync/'+base+'/'+id+'/'
+  const source=r.neighbour?'../../clips/'+id+'/original.wav':prefix+'original.wav'
+  const chosen=r.kind==='scene'?'listen/'+id+'.wav':'checks/'+id+'/'+r.hash+'.wav'
+  const top=$('detail')
+  add(top,'small',[sourceName(r),r.speaker,r.label].filter(Boolean).join(' · '))
+  add(top,'h2',r.text||r.originalText||r.label)
+  add(top,'p',tag(r)+' · '+(r.reason||''),r.status==='ready'?'good':'warn')
+  const controls=[['1  Оригинал',r.sourceAvailable!==false&&source],['2  Было в игре',!r.neighbour&&prefix+'beforeGame.wav'],['3  Лучший дубль',validHash(r.hash)&&chosen]]
+  for(const [title,src] of controls){
+    const button=add($('actions'),'button',title)
+    button.disabled=!src
+    button.onclick=()=>play(src,title.slice(3))
+  }
+  for(const [label,n] of [['Слова',fmt(r.wordScore)],['Голос',fmt(r.voiceScore)],['Эмоция',fmt(r.emotionScore)],['Темп',r.speed?r.speed.toFixed(2).replace('.',',')+'×':'—'],['Итог',fmt(r.score,' / 100')]]){
+    const box=add($('metrics'),'div','')
+    add(box,'small',label);add(box,'b',n)
+  }
+  const cap=add($('captions'),'section','')
+  if(r.provider)add(cap,'p',r.provider+' · вариантов '+(r.attempts||1))
+  for(const [k,v] of [['Исходный текст',r.originalText!==r.text&&r.originalText],['Было слышно в игре',r.before],['GigaAM после монтажа',r.after]]){
+    if(v){add(cap,'small',k);add(cap,'p',v)}
+  }
+  const seen=new Set([r.hash])
+  for(const v of (r.variants||[]).filter(v=>validHash(v.hash)).sort((a,b)=>b.score-a.score)){
+    if(seen.has(v.hash))continue
+    seen.add(v.hash)
+    if($('choices').hidden){$('choices').hidden=false;add($('choices'),'small','Другие варианты для сравнения')}
+    const b=add($('choices'),'button','▶  '+v.text)
+    add(b,'small',[v.provider,tag(v),'голос '+fmt(v.voiceScore),'слова '+fmt(v.wordScore),'итог '+fmt(v.score,' / 100')].join(' · '))
+    b.onclick=()=>play('checks/'+id+'/'+v.hash+'.wav',v.provider+' · '+v.text)
+  }
+}
+function filter(){
+  const q=$('search').value.trim().toLowerCase(), group=$('group').value,status=$('status').value
+  visible=rows.filter(r=>(!group||groups(r)===group)&&(!status||r.status===status)&&[r.text,r.label,r.originalText,r.speaker,r.id,r.after,r.reason].join(' ').toLowerCase().includes(q))
+  $('list').replaceChildren()
+  visible.forEach((r,i)=>{
+    const b=add($('list'),'button','')
+    add(b,'small',[r.speaker||sourceName(r),r.label].join(' · '))
+    add(b,'span',r.text||r.originalText||r.reason)
+    b.onclick=()=>show(i)
+  })
+  show(0)
+}
+$('prev').onclick=()=>show(index-1)
+$('next').onclick=()=>show(index+1)
+for(const name of ['search','group','status'])$(name).oninput=filter
+document.onkeydown=e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT','AUDIO'].includes(e.target.tagName))return
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();$(e.key==='ArrowDown'?'next':'prev').click()}
+  if(/^[123]$/.test(e.key))$('actions').children[Number(e.key)-1]?.click()
+}
+filter()
+</script>
+</html>

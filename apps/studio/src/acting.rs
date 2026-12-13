@@ -145,7 +145,7 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     fs::create_dir_all(&dir)?;
     if let [cmd, sub] = &args[1..]
         && cmd == "retake"
-        && sub == "check"
+        && matches!(sub.as_str(), "check" | "listen")
         && dir.join("session.json").is_file()
     {
         return retake::run(st, &dir, &args[2..]);

@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::PathBuf};
 use voice_live::hex;
 use voice_providers::{Tuning, eleven};
 mod local;
+mod preview;
 mod select;
 mod words;
 
@@ -519,6 +520,7 @@ pub(super) fn run(st: &Studio, dir: &Path, args: &[String]) -> Result<()> {
     let s = session(st, dir)?;
     match args {
         [cmd] if cmd == "check" => select::run(&s),
+        [cmd] if cmd == "listen" => preview::publish(&s),
         [cmd] if cmd == "scenes" => local::scenes(&s),
         [cmd, scope, round, n] if cmd == "local" => {
             local::run(&s, scope, round.parse()?, n.parse()?, &|| false, &|_| {})

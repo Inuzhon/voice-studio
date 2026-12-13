@@ -598,7 +598,8 @@ pub(super) fn check(s: &Session, stop: &dyn Fn() -> bool, progress: &dyn Fn(&str
     save(
         &s.dir.join("results.json"),
         &json!({"version":1,"base":s.base,"run":s.run,"rows":rows}),
-    )
+    )?;
+    preview::publish(s)
 }
 #[cfg(test)]
 mod tests {
