@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-const USAGE: &str = "opus-index.exe --global | --ensure-global\nopus-index.exe --ambient [--bank 0x<16 hex>]...\nopus-index.exe --ambient-trace <subset.tsv>\nopus-index.exe --chase-index | --install-chase-index\nopus-index.exe [--id <24 hex>]... [--group INT_PROLO] [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
+const USAGE: &str = "opus-index.exe --global | --ensure-global\nopus-index.exe --audio-hashes RUN main|ambient|fragments|verify|all|voices\nopus-index.exe --ambient [--bank 0x<16 hex>]...\nopus-index.exe --ambient-trace <subset.tsv>\nopus-index.exe --chase-index | --install-chase-index\nopus-index.exe [--id <24 hex>]... [--group INT_PROLO] [--cast100] [--takes] [--trace] [--verify] [--check-traces]";
 struct Config {
     game: PathBuf,
     cli: PathBuf,
@@ -346,6 +346,11 @@ fn report(records: &[Record]) {
 }
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
+    if std::env::args().nth(1).as_deref() == Some("--audio-hashes") {
+        ensure!(args.len() == 3, USAGE);
+        let run = args.nth(1).context(USAGE)?;
+        return global::ambient::dedup::scan(&Config::load()?, &run, &args.next().context(USAGE)?);
+    }
     if std::env::args().nth(1).as_deref() == Some("--vodka") {
         let mode = match args.skip(1).collect::<Vec<_>>().as_slice() {
             [] => "--play",

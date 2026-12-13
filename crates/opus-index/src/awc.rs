@@ -47,6 +47,11 @@ pub(crate) fn word(data: &[u8], pos: usize) -> Result<u32> {
 }
 
 pub fn parse(awc: &[u8], stream: u32, samples: u32) -> Result<Vec<&[u8]>> {
+    Ok(parse_with_rate(awc, stream, samples)?.0)
+}
+
+/// The AWC playback clock can differ from the 48 kHz Opus decoder clock.
+pub fn parse_with_rate(awc: &[u8], stream: u32, samples: u32) -> Result<(Vec<&[u8]>, u16)> {
     ensure!(awc.starts_with(b"ADAT\x01\0"), "Нужен ADAT v1");
     let flags = u16::from_le_bytes(read(awc, 6)?);
     let count = word(awc, 8)? as usize;
@@ -102,11 +107,12 @@ pub fn parse(awc: &[u8], stream: u32, samples: u32) -> Result<Vec<&[u8]>> {
             && word(f, 12)? == samples,
         "Нужен моно Opus той же длины, что в каталоге"
     );
-    split(
+    let packets = split(
         data.context("Нет звука")?,
         seek.context("Нет таблицы поиска")?,
         samples,
-    )
+    )?;
+    Ok((packets, u16::from_le_bytes(read(f, 8)?)))
 }
 fn split<'a>(data: &'a [u8], seek: &[u8], samples: u32) -> Result<Vec<&'a [u8]>> {
     ensure!(

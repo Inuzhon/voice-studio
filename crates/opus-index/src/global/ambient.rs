@@ -25,6 +25,7 @@ const MAX_AWC: u64 = 256 * 1024 * 1024;
 const MAX_SAMPLES: u32 = 180 * 48000;
 const PREFIX: u64 = 8192;
 pub(crate) mod chase;
+pub(crate) mod dedup;
 
 fn valid(s: &str) -> bool {
     s.len() == 18
