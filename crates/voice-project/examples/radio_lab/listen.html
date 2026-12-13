@@ -1,0 +1,1958 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'nonce-UmFkaW9TdHVkaW8x'; style-src 'unsafe-inline'; media-src 'self' file:; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="icon" href="data:," />
+    <title>Радиопереговоры · Voice Studio</title>
+    <style>
+      :root {
+        --base: #101318;
+        --panel: #191d23;
+        --field: #11151a;
+        --raised: #22272e;
+        --line: #343c46;
+        --main: #f4f6fa;
+        --muted: #a9b5c3;
+        --accent: #ffc16a;
+        --green: #77e1c2;
+        --warn: #ffab97;
+        font:
+          15px/1.45 "Segoe UI",
+          system-ui,
+          sans-serif;
+        color: var(--main);
+        background: var(--base);
+        font-variant-numeric: tabular-nums;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      body {
+        padding: 22px clamp(14px, 3vw, 42px) 36px;
+      }
+      main {
+        max-width: 1280px;
+        margin: auto;
+      }
+      p,
+      li,
+      .mono,
+      .caption,
+      button {
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        font-size: clamp(23px, 2.1vw, 30px);
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+      }
+      h2 {
+        font-size: clamp(19px, 1.8vw, 25px);
+        line-height: 1.35;
+        letter-spacing: -0.015em;
+        overflow-wrap: anywhere;
+        font-weight: 650;
+      }
+      h3 {
+        font-size: 1rem;
+      }
+      .dim,
+      small,
+      .caption,
+      .mono {
+        color: var(--muted);
+      }
+      .caption,
+      small,
+      .mono {
+        font-size: 13px;
+      }
+      .mono {
+        font-family: Consolas, monospace;
+      }
+      .good {
+        color: var(--green);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .accent {
+        color: var(--accent);
+      }
+      svg {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .symbols {
+        height: 0;
+        width: 0;
+        position: absolute;
+        overflow: hidden;
+      }
+      .row,
+      .split,
+      button,
+      .brand,
+      .rating,
+      .player-actions,
+      .group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .split,
+      .row {
+        flex-wrap: wrap;
+      }
+      .split {
+        justify-content: space-between;
+      }
+      header {
+        margin-bottom: 20px;
+        gap: 20px !important;
+      }
+      .brand {
+        gap: 15px;
+      }
+      .brand > svg {
+        color: var(--accent);
+        height: 45px;
+        width: 45px;
+        padding: 8px;
+        background: #ffb75213;
+        border: 1px solid #ffc16a47;
+        border-radius: 12px;
+      }
+      .overline {
+        color: var(--accent);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+        margin-bottom: 4px;
+      }
+      .session {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        flex-wrap: wrap;
+      }
+      .meter {
+        min-width: 156px;
+      }
+      .meter .split {
+        font-size: 13px;
+        gap: 18px;
+      }
+      .meter > div:last-child {
+        height: 4px;
+        border-radius: 4px;
+        overflow: hidden;
+        margin-top: 8px;
+        background: var(--line);
+      }
+      #progress {
+        background: var(--green);
+        display: block;
+        height: 100%;
+      }
+      button,
+      input,
+      select {
+        background: var(--field);
+        color: var(--main);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font: inherit;
+        min-height: 38px;
+        padding: 8px 11px;
+        font-size: 14px;
+      }
+      button {
+        cursor: pointer;
+        background: var(--raised);
+        font-weight: 600;
+        justify-content: center;
+        line-height: 1.25;
+      }
+      button:hover:enabled,
+      summary:hover {
+        color: var(--accent);
+      }
+      button:hover:enabled {
+        border-color: #788492;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      button:disabled {
+        opacity: 0.43;
+        cursor: default;
+      }
+      button[aria-pressed="true"]:enabled {
+        color: var(--accent);
+        border-color: var(--accent);
+        background: #ffbf6211;
+      }
+      button.solid:enabled {
+        background: var(--accent);
+        color: #21170a;
+        border-color: var(--accent);
+      }
+      button.solid:hover:enabled {
+        background: #ffcf88;
+      }
+      .icon {
+        width: 37px;
+        flex: 0 0 37px;
+        padding: 0;
+      }
+      .plain {
+        background: transparent;
+        border-color: transparent;
+        color: var(--muted);
+        padding-inline: 7px;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: clamp(290px, 28vw, 350px) minmax(0, 1fr);
+        gap: 18px;
+        align-items: start;
+      }
+      aside,
+      article,
+      .empty {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 15px;
+      }
+      aside {
+        overflow: hidden;
+        position: sticky;
+        top: 15px;
+      }
+      .filters {
+        padding: 16px;
+        display: grid;
+        grid-template-columns: 1fr 1.2fr;
+        gap: 10px;
+      }
+      .wide,
+      .find {
+        grid-column: 1/-1;
+      }
+      .filters .split {
+        font-weight: 600;
+      }
+      #count {
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .find {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .find svg {
+        position: absolute;
+        left: 11px;
+        color: var(--muted);
+        pointer-events: none;
+      }
+      input[type="search"] {
+        width: 100%;
+        padding-inline-start: 36px;
+      }
+      .filters select {
+        padding-inline: 6px;
+        max-width: 100%;
+        text-overflow: ellipsis;
+      }
+      #queue {
+        max-height: clamp(245px, calc(100dvh - 372px), 810px);
+        overflow-y: auto;
+        scrollbar-color: #4b5462 transparent;
+        border-top: 1px solid var(--line);
+        position: relative;
+      }
+      #queue button {
+        display: block;
+        width: 100%;
+        background: transparent;
+        text-align: left;
+        border: none;
+        border-bottom: 1px solid var(--line);
+        border-radius: 0;
+        padding: 13px 15px 14px 17px;
+        font-weight: 400;
+      }
+      #queue button[aria-current="true"] {
+        background: #ffb8540e;
+        box-shadow: inset 3px 0 var(--accent);
+      }
+      #queue button[aria-current="true"] .speaker {
+        color: var(--accent);
+      }
+      #queue button:hover {
+        background: #ffffff08;
+      }
+      #queue button:focus-visible {
+        outline-offset: -3px;
+      }
+      #queue .split {
+        font-size: 12px;
+        color: var(--muted);
+        gap: 6px;
+        margin-bottom: 7px;
+      }
+      .speaker {
+        font-weight: 650;
+      }
+      .snippet {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        line-height: 1.4;
+      }
+      .hint {
+        display: block;
+        padding: 11px 16px;
+        border-top: 1px solid var(--line);
+      }
+      .empty {
+        text-align: center;
+        padding: 34px 20px;
+      }
+      .empty button {
+        margin: 14px auto 0;
+      }
+      #setup {
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--raised);
+        margin-bottom: 14px;
+      }
+      article {
+        padding: clamp(17px, 2.1vw, 27px);
+        scroll-margin: 12px;
+      }
+      .group {
+        color: var(--green);
+        font-weight: 600;
+        gap: 7px;
+      }
+      .nav {
+        gap: 6px;
+      }
+      .nav .caption {
+        margin-right: 6px;
+      }
+      .script {
+        margin: 17px 0 20px;
+      }
+      .script p {
+        margin-top: 7px;
+        font-size: 15px;
+      }
+      .deck {
+        padding: 17px;
+        background: #11151a;
+        border: 1px solid #303743;
+        border-radius: 12px;
+      }
+      .tracks,
+      .rating {
+        display: grid;
+        gap: 10px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .tracks button {
+        min-height: 51px;
+        gap: 8px;
+        padding: 8px 9px;
+      }
+      .tracks .current:enabled {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      kbd {
+        font:
+          12px/1 Consolas,
+          monospace;
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        flex-shrink: 0;
+        min-width: 21px;
+        height: 21px;
+        padding-inline: 4px;
+        border: 1px solid #ffffff25;
+        background: #ffffff08;
+        color: var(--muted);
+        border-radius: 5px;
+      }
+      .timeline {
+        display: grid;
+        grid-template-columns: 42px minmax(0, 1fr) max-content;
+        gap: 15px;
+        align-items: center;
+        margin-top: 16px;
+      }
+      #transport {
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        padding: 0;
+      }
+      #transport svg {
+        width: 19px;
+        height: 19px;
+        fill: currentColor;
+        stroke-width: 1.3;
+      }
+      #ruler {
+        position: relative;
+        display: flex;
+        height: 42px;
+        align-items: center;
+        isolation: isolate;
+      }
+      #ruler:before {
+        content: "";
+        position: absolute;
+        inset: 8px 0;
+        opacity: 0.55;
+        background: repeating-linear-gradient(
+          90deg,
+          #4c5561 0 1px,
+          transparent 1px 9px
+        );
+        mask-image: linear-gradient(
+          to bottom,
+          transparent,
+          #000 38%,
+          #000 62%,
+          transparent
+        );
+      }
+      #range,
+      #played,
+      #ticks,
+      #ruler:before {
+        pointer-events: none;
+      }
+      #range {
+        position: absolute;
+        inset-block: 4px;
+        border-inline: 1px solid var(--green);
+        background: #77e1c21c;
+      }
+      #played,
+      .line {
+        position: absolute;
+        left: 0;
+        height: 4px;
+        border-radius: 4px;
+      }
+      .line {
+        right: 0;
+        background: #424a57;
+      }
+      #played {
+        background: var(--accent);
+      }
+      #ticks {
+        position: absolute;
+        inset: 8px 0;
+      }
+      #ticks i {
+        position: absolute;
+        width: 2px;
+        inset-block: 0;
+        border-radius: 2px;
+        background: var(--green);
+      }
+      #seek {
+        cursor: pointer;
+        appearance: none;
+        background: transparent;
+        height: 100%;
+        min-height: unset;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        z-index: 2;
+      }
+      #seek:disabled {
+        cursor: default;
+      }
+      #seek::-webkit-slider-thumb {
+        appearance: none;
+        background: var(--accent);
+        width: 5px;
+        height: 24px;
+        border-radius: 8px;
+      }
+      #seek::-moz-range-thumb {
+        background: var(--accent);
+        width: 5px;
+        height: 24px;
+        border: 0;
+        border-radius: 8px;
+      }
+      #clock {
+        white-space: nowrap;
+      }
+      .player-actions {
+        margin-top: 12px;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .player-actions button {
+        min-height: 34px;
+        padding: 7px 10px;
+        font-size: 13px;
+      }
+      .player-actions label {
+        margin-left: auto;
+        font-size: 13px;
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      input[type="checkbox"] {
+        accent-color: var(--accent);
+        margin: 0;
+        min-height: auto;
+        width: 15px;
+        height: 15px;
+      }
+      .loop-info {
+        margin-top: 9px;
+      }
+      .verdict {
+        padding: 18px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .rating {
+        margin-top: 12px;
+      }
+      .rating button {
+        min-height: 42px;
+      }
+      .rating button[aria-pressed="true"] {
+        color: var(--green);
+        border-color: var(--green);
+        background: #77e1c212;
+      }
+      .footer {
+        margin-top: 13px;
+      }
+      #tonePanel,
+      #answer {
+        padding-top: 16px;
+      }
+      #toneTracks {
+        margin-top: 10px;
+      }
+      #answer p {
+        margin-top: 4px;
+      }
+      .reports {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin: 12px 0;
+      }
+      .report {
+        background: var(--raised);
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .report p {
+        font-size: 14px;
+      }
+      .metrics {
+        margin: 12px 0 0;
+        padding-top: 9px;
+        border-top: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 5px 8px;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      .metrics dt {
+        color: var(--muted);
+      }
+      .metrics dd {
+        margin: 0;
+        text-align: right;
+      }
+      .parts {
+        padding: 0;
+        list-style: none;
+        margin: 8px 0;
+      }
+      .parts li {
+        border-bottom: 1px solid var(--line);
+        padding: 8px 0;
+      }
+      .parts li span {
+        display: block;
+      }
+      details {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 14px;
+      }
+      summary {
+        cursor: pointer;
+        width: fit-content;
+      }
+      details p {
+        line-height: 2.1;
+        margin-top: 8px;
+      }
+      @media (max-width: 1000px) {
+        .tracks kbd,
+        .rating kbd {
+          display: none;
+        }
+        .layout {
+          grid-template-columns: 278px minmax(0, 1fr);
+        }
+        .tracks button {
+          font-size: 13px;
+        }
+        .tracks svg {
+          display: none;
+        }
+        .timeline {
+          gap: 10px;
+        }
+      }
+      @media (max-width: 800px) {
+        body {
+          padding: 13px;
+        }
+        header {
+          margin-bottom: 13px;
+          gap: 11px !important;
+        }
+        .session {
+          width: 100%;
+          justify-content: space-between;
+          gap: 10px;
+        }
+        .meter {
+          flex: 1;
+        }
+        .layout {
+          display: block;
+        }
+        aside {
+          position: static;
+          margin-bottom: 12px;
+        }
+        .filters {
+          grid-template-columns: 1fr 1fr 1fr;
+          padding: 12px;
+        }
+        .filters .wide:first-child,
+        .find {
+          grid-column: 1/-1;
+        }
+        .filters select#sort {
+          grid-column: auto;
+        }
+        #queue {
+          max-height: clamp(90px, 18dvh, 165px);
+        }
+        #queue button {
+          padding: 10px 13px;
+        }
+        .snippet {
+          -webkit-line-clamp: 1;
+        }
+        #queue .split {
+          margin-bottom: 4px;
+        }
+        .hint {
+          display: none;
+        }
+        #back {
+          display: flex;
+        }
+      }
+      @media (min-width: 801px) {
+        #back {
+          display: none;
+        }
+      }
+      @media (max-width: 500px) {
+        .brand {
+          gap: 10px;
+        }
+        .brand > svg {
+          width: 37px;
+          height: 37px;
+        }
+        .filters {
+          gap: 7px;
+          grid-template-columns: 1fr 1fr;
+        }
+        .filters select#sort {
+          grid-column: 1/-1;
+        }
+        .filters select {
+          font-size: 13px;
+        }
+        .filters input {
+          font-size: 16px;
+        }
+        .tracks,
+        .rating {
+          gap: 6px;
+        }
+        .deck {
+          padding: 10px;
+        }
+        .rating button,
+        .tracks button {
+          padding: 7px 4px;
+          flex-direction: column;
+          font-size: 13px;
+        }
+        .timeline {
+          grid-template-columns: 36px minmax(0, 1fr) max-content;
+          gap: 9px;
+          margin-top: 10px;
+        }
+        #transport {
+          width: 36px;
+          height: 36px;
+        }
+        #clock {
+          font-size: 12px;
+        }
+        .reports {
+          grid-template-columns: 1fr;
+        }
+        .player-actions label {
+          margin: 3px 0;
+        }
+        .nav {
+          margin-left: auto;
+        }
+        .footer .mono {
+          width: 100%;
+        }
+        .session button {
+          font-size: 13px;
+          padding: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg aria-hidden="true" class="symbols">
+      <symbol id="play" viewBox="0 0 24 24">
+        <path d="M7 4 20 12 7 20Z" />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24">
+        <path d="M6 4h4v16H6zM14 4h4v16h-4z" />
+      </symbol>
+      <symbol id="wave" viewBox="0 0 24 24">
+        <path d="M2 10v4m4-8v12m4-16v20m4-16v12m4-10v8m4-6v4" />
+      </symbol>
+      <symbol id="mic" viewBox="0 0 24 24">
+        <rect x="9" y="2" width="6" height="13" rx="3" />
+        <path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
+      </symbol>
+      <symbol id="left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6" /></symbol>
+      <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+      <symbol id="eye" viewBox="0 0 24 24">
+        <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+      <symbol id="lens" viewBox="0 0 24 24">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m16 16 5 5" />
+      </symbol>
+    </svg>
+    <main>
+      <header class="split">
+        <div class="brand">
+          <svg aria-hidden="true"><use href="#wave" /></svg>
+          <div>
+            <div class="overline">Voice Studio · Слепое сравнение</div>
+            <h1>Радиопереговоры</h1>
+            <div id="engine" class="caption"></div>
+          </div>
+        </div>
+        <div class="session">
+          <div class="meter">
+            <div class="split">
+              <span class="dim">Оценено пар</span
+              ><strong id="score">0 из 0</strong>
+            </div>
+            <div><i id="progress"></i></div>
+          </div>
+          <button id="export" disabled>
+            <svg aria-hidden="true"><use href="#down" /></svg>Экспорт оценок
+          </button>
+        </div>
+      </header>
+      <p id="setup" class="warn" role="status" hidden></p>
+      <div class="layout">
+        <aside aria-label="Очередь">
+          <div class="filters">
+            <div class="split wide">Реплики<span id="count"></span></div>
+            <label class="find"
+              ><svg aria-hidden="true"><use href="#lens" /></svg
+              ><input
+                id="search"
+                type="search"
+                aria-label="Поиск"
+                placeholder="Текст или ID"
+            /></label>
+            <select id="group" aria-label="Группа">
+              <option value="">Все голоса</option>
+              <option value="center">Диспетчер</option>
+              <option value="heli">Вертолёт</option>
+            </select>
+            <select id="state" aria-label="Отбор">
+              <option value="">Все реплики</option>
+              <option value="todo">Без оценки</option>
+              <option value="voted">Оценённые</option>
+              <option value="pair">Есть пара</option>
+              <option value="join">Со стыками</option>
+              <option value="sentence">Между предложениями</option>
+              <option value="internal">Внутри фразы</option>
+              <option value="reserve">Запасные дубли</option>
+              <option value="manual">Без рекомендации</option>
+              <option value="review">На проверку</option>
+              <option value="single">Без пары</option>
+              <option value="missing">Нет дубля</option>
+            </select>
+            <select class="wide" id="sort" aria-label="Порядок">
+              <option value="pairs">Сначала пары</option>
+              <option value="plays">Частые в игре</option>
+              <option value="risk">Риск на стыках</option>
+              <option value="time">Длинные сверху</option>
+              <option value="source">Порядок подборки</option>
+            </select>
+            <select
+              class="wide"
+              id="pace"
+              aria-label="Темп монтажа"
+              title="Монтаж проходит отбор при скорости до ×1,25 включительно, точном распознавании и риске каждого стыка ниже 25 %."
+            >
+              <option value="">Темп монтажа · любой</option>
+              <option value="safe">Безопасный темп + распознано</option>
+              <option value="fast">Ускорение выше ×1,25</option>
+            </select>
+          </div>
+          <div id="queue"></div>
+          <small class="hint" id="save">Оценки хранятся в этом браузере.</small>
+        </aside>
+        <section id="empty" class="empty" hidden>
+          <h3 id="none">Нет совпадений</h3>
+          <button id="clear">Сбросить фильтры</button>
+        </section>
+        <article id="detail" hidden>
+          <div class="split">
+            <div class="row">
+              <span class="group"
+                ><svg aria-hidden="true"><use href="#mic" /></svg
+                ><span id="who"></span></span
+              ><span id="meta" class="caption"></span>
+            </div>
+            <div class="row nav">
+              <span id="number" class="caption"></span>
+              <button
+                id="prev"
+                class="icon"
+                aria-label="Предыдущая реплика"
+                title="Предыдущая реплика"
+              >
+                <svg aria-hidden="true"><use href="#left" /></svg>
+              </button>
+              <button
+                id="next"
+                class="icon"
+                aria-label="Следующая реплика"
+                title="Следующая реплика"
+              >
+                <svg aria-hidden="true"><use href="#right" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="script">
+            <h2 id="ru"></h2>
+            <p id="en" class="dim" lang="en"></p>
+          </div>
+          <section class="deck" aria-label="Плеер">
+            <div id="tracks" class="tracks"></div>
+            <div class="timeline">
+              <button id="transport" class="solid" aria-label="Слушать">
+                <svg aria-hidden="true"><use href="#play" /></svg>
+              </button>
+              <div id="ruler">
+                <span class="line"></span><span id="range" hidden></span
+                ><span id="played"></span><span id="ticks"></span>
+                <input
+                  id="seek"
+                  type="range"
+                  min="0"
+                  max="1"
+                  value="0"
+                  step="0.001"
+                  aria-label="Позиция"
+                />
+              </div>
+              <span class="mono" id="clock"></span>
+            </div>
+            <div id="segments" class="player-actions">
+              <button id="entire">Целиком</button>
+              <label
+                ><input id="loop" type="checkbox" checked />Повторять
+                отрезок</label
+              >
+            </div>
+            <p id="excerpt" class="caption loop-info"></p>
+            <p id="problem" role="status" class="warn loop-info" hidden></p>
+            <div id="audio" hidden></div>
+          </section>
+          <section id="vote" class="verdict">
+            <div class="split">
+              <h3>Какой дубль звучит естественнее?</h3>
+              <button id="undo" class="plain" hidden>Снять оценку</button>
+            </div>
+            <p class="caption" id="instruction" role="status"></p>
+            <div class="rating">
+              <button id="voteA" aria-label="Лучше A">
+                Лучше A <kbd>1</kbd>
+              </button>
+              <button id="voteB" aria-label="Лучше B">
+                Лучше B <kbd>2</kbd>
+              </button>
+              <button id="tie" aria-label="Равно">Равно <kbd>3</kbd></button>
+            </div>
+          </section>
+          <div class="footer split">
+            <div class="row">
+              <button
+                id="reveal"
+                aria-expanded="false"
+                aria-controls="tonePanel answer"
+              >
+                <svg aria-hidden="true"><use href="#eye" /></svg
+                ><span>Показать ответ</span></button
+              ><button class="plain" id="back">К списку</button>
+            </div>
+            <span id="code" class="mono"></span>
+          </div>
+          <section id="tonePanel" aria-label="Подача монтажа" hidden>
+            <h3>Сравнить подачу монтажа</h3>
+            <p class="caption">
+              Вся реплика в одной интонации. Эти варианты не участвуют в
+              голосовании.
+            </p>
+            <div class="tracks" id="toneTracks"></div>
+          </section>
+          <section id="answer" aria-label="Разбор дублей" hidden></section>
+          <details>
+            <summary>Клавиши управления</summary>
+            <p>
+              <kbd>O</kbd> Оригинал · <kbd>A</kbd> <kbd>B</kbd> Дубли ·
+              <kbd>Пробел</kbd> Пауза · <kbd>←</kbd> <kbd>→</kbd> Реплики ·
+              <kbd>[</kbd> <kbd>]</kbd> Стыки · <kbd>L</kbd> Повтор ·
+              <kbd>F</kbd> Целиком · <kbd>1</kbd> <kbd>2</kbd>
+              <kbd>3</kbd> Оценка · <kbd>R</kbd> Ответ · <kbd>/</kbd> Поиск
+            </p>
+          </details>
+        </article>
+      </div>
+    </main>
+    <!-- prettier-ignore -->
+    <script id="snapshot" type="application/json">/*DATA*/</script>
+    <script nonce="UmFkaW9TdHVkaW8x">
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const text = (value) => (typeof value === "string" ? value.trim() : "");
+      const number = (value) =>
+        Number.isFinite(value) && value >= 0 ? value : null;
+      const fmt = (value) =>
+        value.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+      const percent = (value) =>
+        number(value) == null ? "—" : fmt(value * 100) + " %";
+      const seconds = (ms) => fmt(ms / 1000) + " с";
+      const normalize = (s) => s.toLowerCase().replaceAll("ё", "е");
+      const node = (tag, content, cls) => {
+        const el = document.createElement(tag);
+        if (content != null) el.textContent = content;
+        if (cls) el.className = cls;
+        return el;
+      };
+      const warn = (msg) => {
+        $("setup").hidden = false;
+        $("setup").textContent = msg;
+      };
+      const names = { center: "Диспетчер", heli: "Вертолёт" };
+      const versions = {
+        original: "Оригинал",
+        whole: "Целый дубль",
+        assembled: "Монтаж",
+      };
+      const toneNames = {
+        calm: "Спокойно",
+        serious: "Серьёзно",
+        urgent: "Срочно",
+      };
+      const statuses = {
+        ok: "Проверка пройдена",
+        review: "На проверку",
+        single: "Без голосования",
+        unavailable: "Нет дубля",
+      };
+      const slots = ["O", "A", "B"];
+      const votes = ["A", "B", "tie"];
+      const choices = { A: "Лучше A", B: "Лучше B", tie: "Равно" };
+      const snapshot = $("snapshot").textContent;
+      let data;
+      try {
+        data = JSON.parse(snapshot);
+      } catch {
+        data = null;
+      }
+      const summary = data?.summary || {};
+      const engine = text(summary.engine);
+      const credits = number(summary.credits);
+      $("engine").textContent = [
+        engine,
+        summary.partial === true ? "Промежуточный отчёт" : "",
+        credits == null
+          ? ""
+          : credits === 0
+            ? "Без списаний"
+            : "Списано кредитов · " + fmt(credits),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      // Keep the blind order stable across refreshes and isolate different renders.
+      function fingerprint(value) {
+        let n = 2166136261;
+        for (let i = 0; i < value.length; i++)
+          n = Math.imul(n ^ value.charCodeAt(i), 16777619);
+        return (n >>> 0).toString(16);
+      }
+      const revision = text(summary.revision) || fingerprint(snapshot);
+      const key = "voice-studio.radio-ab.1." + revision;
+      let saved;
+      try {
+        saved = JSON.parse(localStorage.getItem(key));
+      } catch {
+        saved = null;
+      }
+      const ids = new Set();
+      const rows = [];
+      const incoming = Array.isArray(data?.rows) ? data.rows : [];
+      for (const raw of incoming) {
+        if (
+          !raw ||
+          typeof raw.id !== "string" ||
+          !/^[0-9a-f]{24}$/.test(raw.id) ||
+          ids.has(raw.id) ||
+          typeof raw.group !== "string" ||
+          typeof raw.status !== "string" ||
+          !Object.hasOwn(names, raw.group) ||
+          !Object.hasOwn(statuses, raw.status)
+        )
+          continue;
+        ids.add(raw.id);
+        const ms = number(raw.ms) || 0;
+        const row = {
+          id: raw.id,
+          group: raw.group,
+          status: raw.status,
+          plays: Math.floor(number(raw.plays) || 0),
+          en: text(raw.en),
+          ru: text(raw.ru),
+          ms,
+          reason: text(raw.reason),
+          boundary: text(raw.boundary),
+          first: text(raw.check_first),
+          parts: Array.isArray(raw.parts)
+            ? raw.parts.filter((p) => text(p?.text))
+            : [],
+          tones: Object.keys(toneNames).filter(
+            (tone) => Array.isArray(raw.tones) && raw.tones.includes(tone),
+          ),
+          joins: Array.isArray(raw.joins)
+            ? raw.joins.filter((j) => number(j?.ms) > 0 && j.ms < ms)
+            : [],
+          original: raw.original !== false,
+          whole: raw.whole === true,
+          assembled: raw.assembled === true,
+          whole_wer: number(raw.whole_wer),
+          assembled_wer: number(raw.assembled_wer),
+          whole_asr: text(raw.whole_asr),
+          assembled_asr: text(raw.assembled_asr),
+          whole_metrics: raw.whole_metrics,
+          assembled_metrics: raw.assembled_metrics,
+          failed: new Set(),
+          heard: new Set(),
+          index: rows.length,
+        };
+        if (!row.assembled || row.parts.length < 2) row.joins = [];
+        row.risk = row.joins.reduce(
+          (max, j) => Math.max(max, number(j.risk) ?? 0),
+          number(raw.risk) ?? -1,
+        );
+        row.query = normalize([row.ru, row.en, row.id].join(" "));
+        const prev = saved?.[row.id];
+        const swap =
+          typeof prev?.swap === "boolean"
+            ? prev.swap
+            : !!(crypto.getRandomValues(new Uint8Array(1))[0] & 1);
+        row.pair =
+          row.whole && row.assembled && ["ok", "review"].includes(row.status);
+        row.swap = row.pair && swap;
+        row.map = {
+          O: "original",
+          A: row.swap ? "assembled" : "whole",
+          B: row.swap ? "whole" : "assembled",
+        };
+        row.exposed = prev?.exposed === true;
+        if (
+          row.pair &&
+          typeof prev?.swap === "boolean" &&
+          votes.includes(prev.pick)
+        ) {
+          row.vote = {
+            pick: prev.pick,
+            blind: prev.blind === true,
+            time: text(prev.time),
+          };
+        }
+        rows.push(row);
+      }
+      if (!Array.isArray(data?.rows))
+        warn("Данные сравнения повреждены. Открой заново собранный отчёт.");
+      else if (incoming.length !== rows.length)
+        warn(
+          "Пропущено строк с ошибкой или повторным ID · " +
+            (incoming.length - rows.length),
+        );
+      function save() {
+        const entries = rows
+          .filter((r) => r.pair)
+          .map((r) => [r.id, { swap: r.swap, exposed: r.exposed, ...r.vote }]);
+        try {
+          localStorage.setItem(
+            key,
+            JSON.stringify(Object.fromEntries(entries)),
+          );
+        } catch {
+          $("save").textContent = "Локальное сохранение недоступно.";
+          warn(
+            "Оценки останутся до закрытия страницы. Перед выходом нажми «Экспорт оценок».",
+          );
+        }
+      }
+      if (rows.length) save();
+      $("export").onclick = () => {
+        const ratings = rows
+          .filter((r) => r.vote)
+          .map((r) => ({
+            id: r.id,
+            group: r.group,
+            A: r.map.A,
+            B: r.map.B,
+            ...r.vote,
+            winner: r.vote.pick === "tie" ? "tie" : r.map[r.vote.pick],
+          }));
+        if (!ratings.length) return;
+        const url = URL.createObjectURL(
+          new Blob(
+            [
+              JSON.stringify(
+                { version: 1, revision, engine, ratings },
+                null,
+                2,
+              ),
+            ],
+            {
+              type: "application/json",
+            },
+          ),
+        );
+        const link = node("a");
+        link.href = url;
+        link.download = "radio-ab.json";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      };
+      const available = (r, slot) =>
+        (r[slot] === true || r.tones.includes(slot)) && !r.failed.has(slot);
+      const pair = (r) =>
+        r.pair && available(r, "whole") && available(r, "assembled");
+      const anyDub = (r) => available(r, "whole") || available(r, "assembled");
+      const hasJoins = (r) => !!r.joins.length && available(r, "assembled");
+      const maxSpeed = 1.25;
+      const maxRisk = 0.25;
+      function matchesPace(r, mode) {
+        if (!mode) return true;
+        const speed = number(r.assembled_metrics?.speed);
+        if (!speed || !available(r, "assembled")) return false;
+        return mode === "fast"
+          ? speed > maxSpeed
+          : speed <= maxSpeed && r.assembled_wer === 0 && r.risk < maxRisk;
+      }
+      const checks = {
+        todo: (r) => pair(r) && !r.vote,
+        voted: (r) => !!r.vote,
+        pair,
+        join: hasJoins,
+        sentence: (r) => hasJoins(r) && r.boundary === "sentence",
+        internal: (r) => hasJoins(r) && r.boundary === "internal",
+        reserve: (r) => r.first === "assembled" && available(r, "assembled"),
+        manual: (r) => r.first === "review",
+        review: (r) => r.status === "review",
+        single: (r) => anyDub(r) && !pair(r),
+        missing: (r) => !anyDub(r),
+      };
+      const sorts = {
+        pairs: (a, b) => Number(pair(b)) - Number(pair(a)) || b.plays - a.plays,
+        plays: (a, b) => b.plays - a.plays,
+        risk: (a, b) => b.risk - a.risk,
+        time: (a, b) => b.ms - a.ms,
+        source: (a, b) => a.index - b.index,
+      };
+      let shown = [],
+        current = null,
+        revealed = false;
+      let channels = {},
+        active = null,
+        segment = -1,
+        frame = 0,
+        generation = 0;
+      function tally() {
+        const complete = rows.filter((r) => r.vote).length;
+        const total = rows.filter((r) => r.vote || pair(r)).length;
+        $("progress").style.width =
+          (total ? (100 * complete) / total : 0) + "%";
+        $("score").textContent = complete + " из " + total;
+        $("export").disabled = !complete;
+        $("count").textContent = shown.length + " из " + rows.length;
+      }
+      function summaryText(r) {
+        if (r.vote) return "✓ " + choices[r.vote.pick];
+        if (pair(r)) return "A / B";
+        if (available(r, "whole") && available(r, "assembled"))
+          return "Без голосования";
+        return anyDub(r) ? "Один дубль" : "Нет дубля";
+      }
+      function list() {
+        const queue = $("queue");
+        const fragment = document.createDocumentFragment();
+        for (const r of shown) {
+          const button = node("button");
+          button.setAttribute("aria-current", String(r === current));
+          const title = node("span", null, "split");
+          title.append(
+            node("span", names[r.group] + " · ×" + fmt(r.plays), "speaker"),
+            node("span", summaryText(r), r.vote ? "good" : ""),
+          );
+          button.append(title, node("span", r.ru || r.en || r.id, "snippet"));
+          button.onclick = () => {
+            select(r);
+            if (matchMedia("(max-width:800px)").matches)
+              $("detail").scrollIntoView({ block: "start" });
+          };
+          fragment.append(button);
+        }
+        const scroll = queue.scrollTop;
+        queue.replaceChildren(fragment);
+        const highlighted = queue.querySelector("[aria-current=true]");
+        queue.scrollTop = scroll;
+        if (highlighted) {
+          const top = highlighted.offsetTop;
+          const bottom = top + highlighted.offsetHeight;
+          if (top < scroll) queue.scrollTop = top;
+          else if (bottom > scroll + queue.clientHeight)
+            queue.scrollTop = bottom - queue.clientHeight;
+        }
+        tally();
+      }
+      function refresh() {
+        const query = normalize($("search").value.trim());
+        const kind = $("group").value;
+        const pace = $("pace").value;
+        const test = checks[$("state").value];
+        shown = rows
+          .filter(
+            (r) =>
+              (!kind || r.group === kind) &&
+              (!test || test(r)) &&
+              matchesPace(r, pace) &&
+              r.query.includes(query),
+          )
+          .sort(sorts[$("sort").value]);
+        select(shown.includes(current) ? current : shown[0] || null);
+      }
+      function select(row) {
+        if (row !== current) {
+          release();
+          current = row;
+          revealed = false;
+          segment = -1;
+          if (row) {
+            $("who").textContent = names[row.group];
+            $("meta").textContent =
+              "×" + fmt(row.plays) + " в игре · " + seconds(row.ms);
+            $("ru").textContent = row.ru || "Перевод отсутствует";
+            $("en").textContent = row.en;
+            $("code").textContent = row.id;
+            $("problem").hidden = true;
+            $("answer").hidden = true;
+            $("answer").replaceChildren();
+            loadTracks(row);
+            paint();
+          }
+        }
+        const i = shown.indexOf(row);
+        $("detail").hidden = !row;
+        $("empty").hidden = !!row;
+        $("none").textContent = rows.length
+          ? "Нет совпадений"
+          : "В подборке нет доступных реплик";
+        $("clear").hidden = !rows.length;
+        $("prev").disabled = i <= 0;
+        $("next").disabled = i < 0 || i >= shown.length - 1;
+        $("number").textContent = i + 1 + " / " + shown.length;
+        list();
+      }
+      $("prev").onclick = () => select(shown[shown.indexOf(current) - 1]);
+      $("next").onclick = () => select(shown[shown.indexOf(current) + 1]);
+      $("back").onclick = () => $("search").scrollIntoView({ block: "center" });
+      $("search").oninput = refresh;
+      for (const id of ["group", "state", "sort", "pace"])
+        $(id).onchange = refresh;
+      $("clear").onclick = () => {
+        for (const id of ["search", "group", "state", "pace"]) $(id).value = "";
+        refresh();
+      };
+
+      function metrics(box, m, assembly) {
+        const list = node("dl", null, "metrics");
+        const append = (label, value, cls) =>
+          list.append(node("dt", label), node("dd", value, cls));
+        if (number(m?.speed)) {
+          const fast = m.speed > maxSpeed;
+          const prefix = fast && fmt(m.speed) === fmt(maxSpeed) ? "> ×" : "×";
+          append(
+            "Темп после подгонки",
+            prefix + fmt(m.speed),
+            fast ? "accent" : "",
+          );
+        }
+        if (number(m?.pad_ms))
+          append("Добавлено тишины", fmt(m.pad_ms) + " мс");
+        if (Number.isFinite(m?.peak))
+          append(
+            "Запас до перегрузки",
+            fmt(m.peak === 0 ? 0 : -m.peak) + " дБ",
+          );
+        if (number(m?.timing) != null)
+          append("Совпадение по времени", percent(m.timing));
+        if (number(m?.contour) != null)
+          append("Сходство мелодики", percent(m.contour));
+        if (Number.isFinite(m?.cosine))
+          append("Тембр · косинус слепков", fmt(m.cosine));
+        if (assembly) {
+          append("Стыков", fmt(assembly.joins.length));
+          if (assembly.joins.length && assembly.risk >= 0)
+            append(
+              "Максимальный риск стыка",
+              percent(assembly.risk),
+              assembly.risk >= maxRisk ? "accent" : "",
+            );
+        }
+        if (list.childElementCount) box.append(list);
+      }
+      function answer() {
+        const r = current;
+        const section = $("answer");
+        section.hidden = !revealed;
+        $("tonePanel").hidden = !revealed || !r.tones.length;
+        section.replaceChildren();
+        $("reveal").setAttribute("aria-expanded", String(revealed));
+        $("reveal").querySelector("span").textContent = revealed
+          ? "Скрыть разбор"
+          : pair(r)
+            ? "Показать ответ"
+            : "Показать разбор";
+        if (!revealed) return;
+        section.append(
+          node("h3", statuses[r.status]),
+          node("p", r.reason, "dim"),
+        );
+        if (r.boundary === "internal")
+          section.append(
+            node(
+              "p",
+              "Стык внутри фразы. Проверьте, не заканчивает ли диктор мысль раньше времени.",
+            ),
+          );
+        if (r.first === "review")
+          section.append(
+            node("p", "Оба варианта требуют проверки на слух.", "accent"),
+          );
+        else if (
+          ["whole", "assembled"].includes(r.first) &&
+          available(r, r.first)
+        ) {
+          const label =
+            r.first === "whole"
+              ? "цельный дубль"
+              : r.pair
+                ? "монтаж"
+                : "второе прочтение";
+          section.append(
+            node("p", "Первым стоит проверить " + label + ".", "accent"),
+          );
+        }
+        const reports = node("div", null, "reports");
+        for (const slot of ["A", "B"]) {
+          const v = r.map[slot];
+          const box = node("div", null, "report");
+          box.append(node("h3", (r.pair ? slot + " · " : "") + versions[v]));
+          if (available(r, v)) {
+            box.append(
+              node(
+                "p",
+                "Ошибки слов · WER " + percent(r[v + "_wer"]),
+                "accent",
+              ),
+              node(
+                "p",
+                r[v + "_asr"]
+                  ? "GigaAM · " + r[v + "_asr"]
+                  : "Нет распознанного текста",
+              ),
+            );
+            metrics(box, r[v + "_metrics"], v === "assembled" ? r : null);
+          } else
+            box.append(
+              node(
+                "p",
+                r.failed.has(v) ? "Файл не открылся" : "Дубль не записан",
+                "dim",
+              ),
+            );
+          reports.append(box);
+        }
+        section.append(
+          reports,
+          node(
+            "p",
+            "WER учитывает замены, пропуски и вставки слов. Чем меньше, тем лучше. При лишних словах показатель может превысить 100 %.",
+            "caption",
+          ),
+        );
+        if (r.whole_metrics || r.assembled_metrics)
+          section.append(
+            node(
+              "p",
+              "Монтаж проходит отбор при скорости до ×1,25 включительно, WER 0 % и риске каждого стыка ниже 25 %. Время речи, мелодика и тембр сравниваются с оригиналом. Для тембра нужно хотя бы 0,75 с речи. Чем ближе косинус к единице, тем больше сходство.",
+              "caption",
+            ),
+          );
+        if (!r.parts.length) return;
+        const parts = node("ol", null, "parts");
+        for (const [i, p] of r.parts.entries()) {
+          const li = node("li");
+          const tone = text(p.tone);
+          li.append(
+            node("span", i + 1 + " · " + text(p.text)),
+            node(
+              "span",
+              Object.hasOwn(toneNames, tone) ? toneNames[tone] : tone,
+              "caption",
+            ),
+          );
+          const j = r.joins[i];
+          if (j) {
+            const gap = Number.isFinite(j.gap_ms)
+              ? (j.gap_ms < 0 ? "Перекрытие " : "Пауза ") +
+                fmt(Math.abs(j.gap_ms)) +
+                " мс"
+              : "";
+            li.append(
+              node(
+                "span",
+                [
+                  "Стык " + (i + 1) + " · " + seconds(j.ms),
+                  gap,
+                  "Риск " + percent(j.risk),
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                "caption",
+              ),
+            );
+          }
+          parts.append(li);
+        }
+        section.append(parts);
+      }
+      $("reveal").onclick = () => {
+        revealed = !revealed;
+        if (revealed) {
+          current.exposed = true;
+          save();
+          loadTracks(current, true);
+        } else {
+          if (active?.extra) {
+            stop();
+            active = fallback();
+          }
+          for (const slot of current.tones) unload(slot);
+          setProblem("");
+        }
+        paint();
+      };
+      function canVote() {
+        return (
+          pair(current) && current.heard.has("A") && current.heard.has("B")
+        );
+      }
+      function vote(pick) {
+        if (!current || (pick && !canVote())) return;
+        if (pick && current.vote?.pick === pick) return;
+        current.vote = pick
+          ? { pick, blind: !current.exposed, time: new Date().toISOString() }
+          : null;
+        save();
+        paint();
+        refresh();
+      }
+      const voteButton = (pick) => $(pick === "tie" ? "tie" : "vote" + pick);
+      for (const pick of votes) voteButton(pick).onclick = () => vote(pick);
+      $("undo").onclick = () => vote(null);
+
+      // Load only the current row. Local WAVs also work under file://, without
+      // fetch or an AudioContext that would require cross-origin permission.
+      function stop() {
+        generation++;
+        cancelAnimationFrame(frame);
+        active?.audio.pause();
+      }
+      function unload(slot) {
+        const { audio, button } = channels[slot];
+        delete channels[slot];
+        button.remove();
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+        audio.remove();
+      }
+      function release() {
+        stop();
+        active = null;
+        for (const slot of Object.keys(channels)) unload(slot);
+        $("tonePanel").hidden = true;
+        $("segments")
+          .querySelectorAll("[data-join]")
+          .forEach((x) => x.remove());
+        $("ticks").replaceChildren();
+      }
+      function setProblem(message) {
+        $("problem").hidden = !message;
+        $("problem").textContent = message;
+      }
+      function title(track) {
+        if (track.extra) return toneNames[track.slot];
+        if (track.slot === "O") return versions.original;
+        if (!current.pair) return versions[track.version];
+        return revealed
+          ? track.slot + " · " + versions[track.version]
+          : "Вариант " + track.slot;
+      }
+      function fallback() {
+        return (
+          [channels.A, channels.B, channels.O].find((t) =>
+            available(current, t.version),
+          ) || null
+        );
+      }
+      function failure(t) {
+        if (channels[t.slot] !== t) return;
+        current.failed.add(t.version);
+        t.ready = false;
+        if (t === active) {
+          stop();
+          active = fallback();
+        }
+        if (!hasJoins(current)) segment = -1;
+        setProblem(
+          "Не удалось открыть «" + title(t) + "». Проверь WAV рядом с отчётом.",
+        );
+        paint();
+        refresh();
+      }
+      function loadTracks(row, extra = false) {
+        for (const slot of extra ? row.tones : slots) {
+          const audio = node("audio");
+          audio.preload = "metadata";
+          const button = node("button");
+          button.id = (extra ? "tone-" : "track") + slot;
+          const label = node("span");
+          const icon = $("transport").querySelector("svg").cloneNode(true);
+          icon.querySelector("use").setAttribute("href", "#play");
+          button.append(icon, label);
+          if (!extra) button.append(node("kbd", slot));
+          $(extra ? "toneTracks" : "tracks").append(button);
+          const version = extra ? slot : row.map[slot];
+          const t = {
+            audio,
+            button,
+            slot,
+            label,
+            version,
+            extra,
+            ready: false,
+          };
+          channels[slot] = t;
+          button.onclick = () => play(t, true);
+          if (!available(row, version)) continue;
+          $("audio").append(audio);
+          audio.onerror = () => failure(t);
+          audio.onloadedmetadata = () => {
+            if (channels[slot] !== t) return;
+            if (!(Number.isFinite(audio.duration) && audio.duration > 0)) {
+              failure(t);
+              return;
+            }
+            t.ready = true;
+            paint();
+          };
+          audio.onplaying = () => {
+            if (active !== t || audio.paused) return;
+            if (!extra) row.heard.add(slot);
+            setProblem("");
+            paintVotes();
+            transport();
+            tick(t);
+          };
+          audio.onended = () => {
+            if (active !== t) return;
+            if (segment >= 0 && $("loop").checked) play(t, true);
+            else transport();
+          };
+          audio.onpause = () => {
+            if (active === t) transport();
+          };
+          audio.ontimeupdate = () => {
+            if (active === t && audio.paused) transport();
+          };
+          const folder = extra
+            ? "tones/" + slot
+            : version === "original"
+              ? "originals"
+              : version;
+          audio.src = "../" + folder + "/" + row.id + ".wav";
+        }
+        if (extra) return;
+        active = fallback();
+        if (row.failed.size)
+          setProblem(
+            "Некоторые файлы не открылись. Проверь WAV рядом с отчётом.",
+          );
+        row.joins.forEach((j, i) => {
+          const btn = node("button", "Стык " + (i + 1) + " · " + seconds(j.ms));
+          btn.dataset.join = String(i);
+          btn.onclick = () => excerpt(i);
+          $("segments").insertBefore(btn, $("loop").parentElement);
+          $("ticks").append(node("i"));
+        });
+      }
+      function paintVotes() {
+        $("vote").hidden = !pair(current);
+        if (!pair(current)) return;
+        for (const pick of votes) {
+          const button = voteButton(pick);
+          button.disabled = !canVote();
+          button.setAttribute(
+            "aria-pressed",
+            String(current.vote?.pick === pick),
+          );
+        }
+        $("undo").hidden = !current.vote;
+        const blind = current.vote ? current.vote.blind : !current.exposed;
+        $("instruction").textContent =
+          (current.vote
+            ? "Выбрано «" + choices[current.vote.pick] + "». "
+            : "") +
+          (!canVote()
+            ? "Прослушай оба варианта, чтобы оценить их. "
+            : !current.vote
+              ? "Выбери A, B или «Равно». "
+              : "") +
+          (!blind
+            ? "Ответ уже раскрыт."
+            : current.vote
+              ? "Оценка вслепую."
+              : "Порядок A и B случаен для каждой пары.");
+      }
+      function paint() {
+        for (const t of Object.values(channels)) {
+          t.label.textContent = title(t);
+          t.button.setAttribute("aria-label", title(t));
+          t.button.disabled = !t.ready;
+          t.button.title = !available(current, t.version)
+            ? "Нет записи"
+            : !t.ready
+              ? "Загрузка…"
+              : "Слушать с начала";
+          t.button.setAttribute("aria-pressed", String(t === active));
+        }
+        $("segments").hidden = active?.extra || !hasJoins(current);
+        $("ticks").hidden = active?.extra || !hasJoins(current);
+        $("loop").disabled = segment < 0;
+        $("entire").disabled = !active?.ready;
+        $("entire").setAttribute("aria-pressed", String(segment < 0));
+        $("segments")
+          .querySelectorAll("[data-join]")
+          .forEach((b, i) => {
+            b.setAttribute("aria-pressed", String(i === segment));
+            b.disabled =
+              !active?.ready ||
+              current.joins[i].ms >= active.audio.duration * 1000;
+          });
+        const notes = [];
+        if (!anyDub(current))
+          notes.push(
+            available(current, "original")
+              ? "Доступен только оригинал."
+              : "Нет доступных записей.",
+          );
+        else if (!pair(current)) {
+          if (!current.whole) notes.push("Целый дубль не записан.");
+          else if (!current.assembled) notes.push("Монтаж отсутствует.");
+          else if (
+            available(current, "whole") &&
+            available(current, "assembled")
+          )
+            notes.push("Оба дубля можно послушать без голосования.");
+        }
+        if (active?.extra)
+          notes.push("Монтаж целиком · " + toneNames[active.slot]);
+        else if (hasJoins(current))
+          notes.push(
+            segment < 0
+              ? "Выбери стык, чтобы повторять по 0,7 с с каждой стороны."
+              : "Для сравнения переключай дорожки на том же отрезке.",
+          );
+        else if (current.parts.length === 1 && anyDub(current))
+          notes.push("Один фрагмент, стыков нет.");
+        $("excerpt").textContent = notes.join(" ");
+        $("excerpt").hidden = !notes.length;
+        paintVotes();
+        answer();
+        transport();
+      }
+      function bounds(t) {
+        const duration = t?.ready ? t.audio.duration : current.ms / 1000;
+        const center = current.joins[segment]?.ms / 1000;
+        if (segment < 0) return { start: 0, end: duration, duration };
+        return {
+          start: Math.max(0, center - 0.7),
+          end: Math.min(duration, center + 0.7),
+          duration,
+        };
+      }
+      function transport() {
+        if (!current) return;
+        const { start, end, duration } = bounds(active);
+        const running = active && !active.audio.paused;
+        $("transport").disabled = !active?.ready;
+        $("transport").setAttribute(
+          "aria-label",
+          running ? "Пауза" : "Слушать",
+        );
+        $("transport")
+          .querySelector("use")
+          .setAttribute("href", running ? "#pause" : "#play");
+        $("seek").disabled = !active?.ready;
+        $("seek").max = String(duration || 1);
+        $("range").hidden = segment < 0;
+        $("range").style.left = (100 * start) / (duration || 1) + "%";
+        $("range").style.width =
+          (100 * Math.max(0, end - start)) / (duration || 1) + "%";
+        Array.from($("ticks").children).forEach((el, i) => {
+          const mark = current.joins[i].ms / 1000;
+          el.hidden = mark >= duration;
+          if (!el.hidden) el.style.left = (100 * mark) / duration + "%";
+        });
+        moveCursor(duration);
+      }
+      function moveCursor(duration) {
+        const position = active?.audio.currentTime || 0;
+        $("seek").value = String(position);
+        $("played").style.width = (100 * position) / (duration || 1) + "%";
+        const time = (sec) => sec.toFixed(1).replace(".", ",");
+        const display = time(position) + " / " + time(duration) + " с";
+        if ($("clock").textContent !== display)
+          $("clock").textContent = display;
+      }
+      function tick(t) {
+        cancelAnimationFrame(frame);
+        if (t !== active || t.audio.paused) return;
+        if (segment >= 0) {
+          const { start, end } = bounds(t);
+          if (t.audio.currentTime >= end) {
+            if ($("loop").checked) t.audio.currentTime = start;
+            else {
+              stop();
+              t.audio.currentTime = end;
+              transport();
+              return;
+            }
+          }
+        }
+        moveCursor(t.audio.duration);
+        frame = requestAnimationFrame(() => tick(t));
+      }
+      async function play(t, restart) {
+        if (!t?.ready || channels[t.slot] !== t) return;
+        if (t.extra) segment = -1;
+        const { start, end, duration } = bounds(t);
+        if (
+          end <= start ||
+          (segment >= 0 && current.joins[segment].ms / 1000 >= duration)
+        ) {
+          setProblem("В этой записи нет выбранного участка.");
+          return;
+        }
+        stop();
+        const ticket = generation;
+        active = t;
+        try {
+          if (
+            restart ||
+            t.audio.currentTime < start ||
+            t.audio.currentTime >= end - 0.01
+          )
+            t.audio.currentTime = start;
+          paint();
+          await t.audio.play();
+        } catch (err) {
+          if (generation !== ticket || err?.name === "AbortError") return;
+          if (t.audio.error) failure(t);
+          else
+            setProblem(
+              "Воспроизведение не началось. Нажми на дорожку ещё раз.",
+            );
+        }
+      }
+      function excerpt(i) {
+        if (
+          !active?.ready ||
+          active.extra ||
+          (i >= 0 && (!hasJoins(current) || !current.joins[i]))
+        )
+          return;
+        const next =
+          i >= 0 && $("segments").querySelector('[data-join="' + i + '"]');
+        if (next?.disabled) return;
+        segment = i;
+        play(active, true);
+      }
+      $("entire").onclick = () => excerpt(-1);
+      $("transport").onclick = () =>
+        active?.audio.paused ? play(active, false) : stop();
+      $("seek").oninput = () => {
+        if (!active?.ready) return;
+        segment = -1;
+        active.audio.currentTime = Number($("seek").value);
+        paint();
+      };
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stop();
+      });
+      window.addEventListener("keydown", (e) => {
+        if (
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.repeat ||
+          e.target.closest("input,textarea,select,summary,[contenteditable]")
+        )
+          return;
+        const actions = {
+          Slash: () => $("search").focus(),
+          ArrowLeft: () => $("prev").click(),
+          ArrowRight: () => $("next").click(),
+          KeyO: () => $("trackO").click(),
+          KeyA: () => $("trackA").click(),
+          KeyB: () => $("trackB").click(),
+          Space: () => $("transport").click(),
+          KeyF: () => $("entire").click(),
+          KeyR: () => $("reveal").click(),
+          KeyL: () => $("loop").click(),
+          BracketRight: () => excerpt((segment + 1) % current.joins.length),
+          BracketLeft: () =>
+            excerpt(segment < 1 ? current.joins.length - 1 : segment - 1),
+          Digit1: () => $("voteA").click(),
+          Digit2: () => $("voteB").click(),
+          Digit3: () => $("tie").click(),
+        };
+        if (!Object.hasOwn(actions, e.code) || (!current && e.code !== "Slash"))
+          return;
+        if (e.code.startsWith("Bracket") && !hasJoins(current)) return;
+        e.preventDefault();
+        actions[e.code]();
+      });
+      refresh();
+    </script>
+  </body>
+</html>

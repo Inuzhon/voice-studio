@@ -17,6 +17,7 @@ Voice Studio · VODKA и VIctory
   --chase         Поиск и расшифровка реплик свободного режима
   --ambient       Карта фоновых реплик audio.rpf
   --dedup         Совпадения звука, текстов и голосов, расчёт стоимости без синтеза
+  --radio-lab     Три интонации рации, проверка склеек и слепое сравнение
   --ambient-trace Проверка пакетов Opus для выбранных реплик
   --chase-index   Расширенный индекс журнала пропусков
   --install-chase-index   Подключение индекса с резервной копией
@@ -51,6 +52,9 @@ done
 
 CDPATH='' cd -P -- "$(dirname -- "$0")"
 case "${1-}" in
+    --radio-lab)
+        shift
+        exec cargo.exe run --release --locked -p voice-project --example radio_lab -- "$@" ;;
     --dedup)
         shift
         cargo.exe build --release --locked -p opus-index --bin opus-index

@@ -764,6 +764,7 @@ dependencies = [
  "tempfile",
  "voice-analysis",
  "voice-core",
+ "voice-providers",
  "voice-speech",
 ]
 
