@@ -30,6 +30,18 @@ pub(super) fn fit(
     raw: &Path,
     kind: &str,
 ) -> Result<Value> {
+    align(st, dir, id, text, raw, kind, false)
+}
+
+fn align(
+    st: &Studio,
+    dir: &Path,
+    id: &str,
+    text: &str,
+    raw: &Path,
+    kind: &str,
+    tight: bool,
+) -> Result<Value> {
     let original = st.original(id)?;
     let source = audio::read(&original)?;
     let route = index(st, id)?;
@@ -42,6 +54,9 @@ pub(super) fn fit(
     let len = source.len();
     let mut row =
         json!({"id":id,"text":text,"ok":false,"windows":windows,"raw_ms":pcm.len()/48,"ms":len/48});
+    if tight {
+        row["tight"] = json!(true);
+    }
     if windows.is_empty() || pcm.len() > 30 * 48000 || audio::measure(&pcm).peak < -45. {
         row["reason"] = json!("source");
         return Ok(row);
@@ -56,6 +71,15 @@ pub(super) fn fit(
         let pieces = pauses::manual(&marks, pcm.len(), &windows, 1.25)?;
         row["ranges"] = json!(marks);
         (pcm, pieces)
+    } else if tight {
+        // A separate offline pass on the raw recording. No cumulative
+        // acceleration and no guessing split positions from the text length.
+        let (src, cuts) = super::sync::tight_cuts(&pcm, &before.words);
+        let Some(pieces) = pauses::fit_cuts(&src, &cuts, &windows, 1.25) else {
+            row["reason"] = json!("pace");
+            return Ok(row);
+        };
+        (src, pieces)
     } else {
         let src = pauses::compact(&pcm, &mut before.words);
         let Some(pieces) = pauses::plan(&src, &before.words, &windows, 1.25) else {
@@ -111,7 +135,7 @@ pub(super) fn fit(
     Ok(row)
 }
 
-pub(super) fn check(st: &Studio, dir: &Path) -> Result<()> {
+pub(super) fn check(st: &Studio, dir: &Path, tight: bool) -> Result<()> {
     let list = batch::jobs(dir)?;
     ensure!(
         serde_json::from_slice::<Value>(&fs::read(dir.join("locked-plan.json"))?)? == json!(list)
@@ -146,7 +170,11 @@ pub(super) fn check(st: &Studio, dir: &Path) -> Result<()> {
                     && receipt["profile"] == t.profile
             );
         } else {
-            ensure!(story::allowed(row, t));
+            ensure!(
+                story::recorded(row, t),
+                "Нет сюжетной привязки {}",
+                row.label
+            );
         }
         let base = dir.join("takes").join(&t.key);
         if base.with_extension("pending").try_exists()?
@@ -155,7 +183,7 @@ pub(super) fn check(st: &Studio, dir: &Path) -> Result<()> {
             continue;
         }
         let meta: Value = serde_json::from_slice(&fs::read(base.with_extension("json"))?)?;
-        ensure!(meta["job"] == json!(t) && meta["cost"].is_u64());
+        ensure!(story::receipt_matches(t, &meta["job"]) && meta["cost"].is_u64());
         let file = folder.join(format!("{id}.json"));
         let src = base.with_extension("mp3");
         let digest = blake3::hash(&fs::read(&src)?).to_string();
@@ -163,6 +191,10 @@ pub(super) fn check(st: &Studio, dir: &Path) -> Result<()> {
         let cached = if file.try_exists()? {
             let prev: Value = serde_json::from_slice(&fs::read(&file)?)?;
             ensure!(prev["source"] == digest && prev["text"] == t.text);
+            ensure!(
+                (prev["tight"] == true) == tight,
+                "Для другого монтажа нужна отдельная подборка"
+            );
             (prev["ranges"] == desired).then_some(prev)
         } else {
             None
@@ -173,7 +205,7 @@ pub(super) fn check(st: &Studio, dir: &Path) -> Result<()> {
             if !voice_live::index_path(st, id)?.try_exists()? {
                 continue;
             }
-            let mut item = match fit(st, dir, id, &t.text, &src, "mp3") {
+            let mut item = match align(st, dir, id, &t.text, &src, "mp3", tight) {
                 Ok(v) => v,
                 Err(err) => {
                     eprintln!("{id} {err:#}");

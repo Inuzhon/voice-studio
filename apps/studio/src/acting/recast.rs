@@ -1,4 +1,4 @@
-//! Replace explicitly selected takes from one role, keeping the previous edition for rollback.
+//! Publish explicitly selected takes. Keep a rollback for live edits or build a standalone stream.
 use super::{Studio, batch, pauses, police_pack, story, valid_role};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -109,11 +109,8 @@ fn check_fit(pick: &Pick, job: &batch::Trial, check: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(st: &Studio, dir: &Path, role: &str, activate: bool) -> Result<()> {
+fn role_info(st: &Studio, role: &str) -> Result<(Value, Option<String>)> {
     ensure!(valid_role(role), "Укажи код роли");
-    let acting = st.config.root.join("acting").canonicalize()?;
-    let live = police_pack::live_path(st)?;
-    let (mut table, revision) = Table::load(&live)?;
     let receipt = data(&st.config.root.join(format!("lead-cast/{role}-eleven.json")))?;
     let story_info = st.config.root.join(format!("lead-cast/{role}-story.json"));
     let actor = if story_info.is_file() {
@@ -123,6 +120,22 @@ pub(super) fn run(st: &Studio, dir: &Path, role: &str, activate: bool) -> Result
     } else {
         None
     };
+    Ok((receipt, actor))
+}
+
+pub(super) fn run(
+    st: &Studio,
+    dir: &Path,
+    role: Option<&str>,
+    write: bool,
+    stream: bool,
+) -> Result<()> {
+    ensure!(role.is_none_or(valid_role), "Укажи код роли");
+    let acting = st.config.root.join("acting").canonicalize()?;
+    ensure!(dir.canonicalize()? == acting.join(dir.file_name().context("Нет имени выпуска")?));
+    let live = police_pack::live_path(st)?;
+    let (mut table, revision) = Table::load(&live)?;
+    let mut cast = BTreeMap::new();
     let backup = dir.join("backup");
     ensure!(
         !backup.join("revision.json").try_exists()?,
@@ -166,9 +179,15 @@ pub(super) fn run(st: &Studio, dir: &Path, role: &str, activate: bool) -> Result
             let id = &pick.id;
             let job = by_id.get(id).context("Нет реплики в плане")?;
             let row = st.catalog.get(id)?;
+            let (receipt, actor) = match cast.entry(job.role.clone()) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(role_info(st, &job.role)?)
+                }
+                std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+            };
             ensure!(
-                story::allowed(row, job)
-                    && job.role == role
+                story::recorded(row, job)
+                    && role.is_none_or(|r| r == job.role)
                     && receipt["profile"] == job.profile
                     && receipt["id"] == job.voice,
                 "Другой персонаж или голос {}",
@@ -177,7 +196,7 @@ pub(super) fn run(st: &Studio, dir: &Path, role: &str, activate: bool) -> Result
             let take = folder.join("takes").join(&job.key);
             let meta = data(&take.with_extension("json"))?;
             ensure!(
-                meta["job"] == json!(job)
+                story::receipt_matches(job, &meta["job"])
                     && meta["cost"].is_u64()
                     && !take.with_extension("pending").try_exists()?
             );
@@ -265,15 +284,45 @@ pub(super) fn run(st: &Studio, dir: &Path, role: &str, activate: bool) -> Result
             files.push((path, pick.hash));
         }
     }
-    table.check()?;
-    let bytes = serde_json::to_vec(&table)?;
-    ensure!(bytes.len() as u64 <= TABLE_BYTES);
     println!(
-        "Роль {role} · замена {replaced} · новые {} · всего с озвучкой {}",
+        "Ролей {} · замена {replaced} · новые {} · всего с озвучкой {}",
+        cast.len(),
         files.len() - replaced,
         table.entries.iter().filter(|r| r.take.is_some()).count()
     );
-    if !activate {
+    if stream {
+        // A standalone V2 snapshot has its own bounds and does not change
+        // the V1 editor table or install a cache for a different revision.
+        let dest = dir.join("stream");
+        let mut pack = voice_live::stream::Export::new(write.then_some(dest.as_path()))?;
+        let (extra, original): (Vec<_>, Vec<_>) = table
+            .entries
+            .into_iter()
+            .partition(|route| ids.contains(&route.id));
+        table.entries = original;
+        pack.table(&table, &live)?;
+        let sources: BTreeMap<_, _> = files.into_iter().map(|(p, h)| (h, p)).collect();
+        for r in extra {
+            let src = sources
+                .get(r.take.as_ref().context("Нет записи")?)
+                .context("Нет WAV")?;
+            pack.append(&r, Some(src))?;
+        }
+        ensure!(
+            Table::load(&live)?.1 == revision && bounded(&choice_file, 8 << 20)? == input,
+            "Выпуск изменился"
+        );
+        let info = pack.finish()?;
+        println!(
+            "Потоковый пакет · маршрутов {} · дублей {} · PCM {} байт · индекс {} байт",
+            info.routes, info.takes, info.pcm_bytes, info.index_bytes
+        );
+        return Ok(());
+    }
+    table.check()?;
+    let bytes = serde_json::to_vec(&table)?;
+    ensure!(bytes.len() as u64 <= TABLE_BYTES);
+    if !write {
         return Ok(());
     }
     let path = live.join("current.json");

@@ -23,6 +23,73 @@ pub(super) fn allowed(row: &Line, t: &Trial) -> bool {
         && row.id == t.id
         && (t.profile.starts_with("profile:") || t.profile.starts_with("stock:"))
 }
+// Use an existing paid comparison take without changing its mode, key or
+// receipt. Only the offline checker and explicit release picks accept these.
+pub(super) fn recorded(row: &Line, t: &Trial) -> bool {
+    allowed(row, t)
+        || (row.status == "single"
+            && row.id == t.id
+            && (row.story.is_some() || unplaced(row))
+            && !police::chase(row)
+            && t.profile.starts_with("profile:")
+            && matches!(
+                t.mode.as_str(),
+                "base" | "match" | "express" | "steady" | "plain"
+            )
+            && t.tuning
+                .seed
+                .is_some_and(|seed| t.key == format!("{}-{}-{}-{seed}", t.role, t.id, t.mode)))
+}
+// An alternate line with the same reading needs its own timing. The original
+// receipt stays byte-for-byte intact. Both IDs are explicit in the new key.
+pub(super) fn receipt_matches(t: &Trial, paid: &Value) -> bool {
+    let mut expected = json!(t);
+    if paid == &expected {
+        return true;
+    }
+    let Some(source) = paid["id"].as_str() else {
+        return false;
+    };
+    if !matches!(t.mode.as_str(), "story" | "scripted")
+        || !t.profile.starts_with("profile:")
+        || !voice_live::hex(source, 24)
+        || source == t.id
+    {
+        return false;
+    }
+    let original = format!("{}-{source}-{}", t.role, t.mode);
+    if t.key != format!("{original}-for-{}", t.id) {
+        return false;
+    }
+    expected["id"] = json!(source);
+    expected["key"] = json!(original);
+    paid == &expected
+}
+
+#[test]
+fn reuse_requires_both_ids_and_the_identical_performance() -> Result<()> {
+    let src = "a".repeat(24);
+    let dst = "b".repeat(24);
+    let mut t: Trial = serde_json::from_value(json!({
+        "id":src,"key":format!("role-{src}-story"),"role":"role","mode":"story",
+        "profile":"profile:role","voice":"test","text":"Да.","tag":"calm",
+        "tuning":{"similarity":95,"stability":50,"seed":5}
+    }))?;
+    let paid = json!(t);
+    assert!(receipt_matches(&t, &paid));
+    t.id = dst.clone();
+    assert!(!receipt_matches(&t, &paid));
+    t.key = format!("role-{src}-story-for-{dst}");
+    assert!(receipt_matches(&t, &paid));
+    for field in [
+        "text", "role", "tag", "tuning", "voice", "profile", "id", "key", "mode",
+    ] {
+        let mut other = paid.clone();
+        other[field] = json!("changed");
+        assert!(!receipt_matches(&t, &other), "{field}");
+    }
+    Ok(())
+}
 pub(super) fn stock(v: &Value, name: &str) -> bool {
     v["category"] == "premade"
         && v["name"].as_str().and_then(|s| s.split_whitespace().next()) == Some(name)

@@ -166,9 +166,9 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         return measure::run(st, &dir, shard.parse()?, total.parse()?);
     }
     if let [cmd] = &args[1..]
-        && cmd == "check-dubs"
+        && matches!(cmd.as_str(), "check-dubs" | "check-tight")
     {
-        return checked::check(st, &dir);
+        return checked::check(st, &dir, cmd == "check-tight");
     }
     if let [cmd] = &args[1..]
         && cmd == "draft-audit"
@@ -186,9 +186,17 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     }
     match &args[1..] {
         [cmd] if cmd == "compare-dubs" => recast::compare(st, &dir),
-        [cmd, role] if cmd == "recast" => recast::run(st, &dir, role, false),
+        [cmd, role] if cmd == "recast" => recast::run(st, &dir, Some(role), false, false),
         [cmd, role, flag] if cmd == "recast" && flag == "--activate" => {
-            recast::run(st, &dir, role, true)
+            recast::run(st, &dir, Some(role), true, false)
+        }
+        [cmd] if cmd == "recast-all" => recast::run(st, &dir, None, false, false),
+        [cmd, flag] if cmd == "recast-all" && flag == "--activate" => {
+            recast::run(st, &dir, None, true, false)
+        }
+        [cmd] if cmd == "recast-stream" => recast::run(st, &dir, None, false, true),
+        [cmd, flag] if cmd == "recast-stream" && flag == "--write" => {
+            recast::run(st, &dir, None, true, true)
         }
         [cmd, rest @ ..] if cmd == "stream-export" => checked::export(st, &dir, rest),
         [cmd, chapter] if cmd == "draft-queue" => drafts::queue(st, &dir, chapter.parse()?, false),
