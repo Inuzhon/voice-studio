@@ -5,12 +5,22 @@ use voice_analysis::similarity;
 use voice_project::catalog::Line;
 use voice_providers::{Tuning, eleven};
 
+// Some scripted conversations (e.g. greetings between missions) have no
+// chapter number. Require the exact catalogue label in addition to the ID.
+fn unplaced(row: &Line) -> bool {
+    row.story.is_none()
+        && row.ambient.is_none()
+        && row.archive == "pack/story000/story000.rpf"
+        && row.bank.starts_with("audio/sfx/story000.speech.scripted.")
+        && !row.label.is_empty()
+}
+
 pub(super) fn allowed(row: &Line, t: &Trial) -> bool {
     row.status == "single"
-        && row.story.is_some()
+        && ((row.story.is_some() && t.mode == "story")
+            || (unplaced(row) && t.mode == "scripted" && t.profile.starts_with("profile:")))
         && !police::chase(row)
         && row.id == t.id
-        && t.mode == "story"
         && (t.profile.starts_with("profile:") || t.profile.starts_with("stock:"))
 }
 pub(super) fn stock(v: &Value, name: &str) -> bool {
@@ -22,6 +32,7 @@ pub(super) fn stock(v: &Value, name: &str) -> bool {
 struct Part {
     id: String,
     role: String,
+    scripted_label: Option<String>,
     text: Option<String>,
     tag: Option<String>,
     stock: Option<String>,
@@ -40,12 +51,17 @@ pub(super) fn plan(st: &Studio, dir: &Path) -> Result<()> {
     let mut jobs = vec![];
     for p in parts {
         let row = st.catalog.get(&p.id)?;
-        ensure!(
-            valid_role(&p.role)
-                && seen.insert(p.id.clone())
-                && row.status == "single"
-                && row.story.is_some()
-        );
+        let mode = if let Some(label) = p.scripted_label {
+            ensure!(
+                unplaced(row) && row.label == label && p.stock.is_none(),
+                "Проверь метку {label}"
+            );
+            "scripted"
+        } else {
+            ensure!(row.story.is_some(), "Нет главы для {}", row.label);
+            "story"
+        };
+        ensure!(valid_role(&p.role) && seen.insert(p.id.clone()) && row.status == "single");
         let (profile, voice) = if let Some(name) = p.stock {
             let v = voices
                 .iter()
@@ -97,14 +113,14 @@ pub(super) fn plan(st: &Studio, dir: &Path) -> Result<()> {
             }
         };
         let job = Trial {
-            key: format!("{}-{}-story", p.role, p.id),
+            key: format!("{}-{}-{mode}", p.role, p.id),
             role: p.role,
             id: p.id,
             profile,
             voice,
             text,
             tag,
-            mode: "story".into(),
+            mode: mode.into(),
             tuning: p.tuning,
         };
         ensure!(allowed(row, &job));
