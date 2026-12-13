@@ -22,6 +22,7 @@ mod measure;
 mod pauses;
 pub(crate) mod police;
 mod police_pack;
+mod recast;
 mod report;
 mod story;
 mod wave;
@@ -172,6 +173,11 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
+        [cmd] if cmd == "compare-dubs" => recast::compare(st, &dir),
+        [cmd, role] if cmd == "recast" => recast::run(st, &dir, role, false),
+        [cmd, role, flag] if cmd == "recast" && flag == "--activate" => {
+            recast::run(st, &dir, role, true)
+        }
         [cmd, rest @ ..] if cmd == "stream-export" => checked::export(st, &dir, rest),
         [cmd, chapter] if cmd == "draft-queue" => drafts::queue(st, &dir, chapter.parse()?, false),
         [cmd, chapter, flag] if cmd == "draft-queue" && flag == "--imported" => {
