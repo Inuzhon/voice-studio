@@ -323,6 +323,17 @@ fn approved_drafts(
     let input = voice_live::bounded(&approvals_path, 20 << 20)
         .context("Укажи вручную одобренные дубли в drafts/approved.tsv")?;
     let choices = approvals(std::str::from_utf8(&input)?)?;
+    let queue = folder.join("local.tsv");
+    let local = if queue.try_exists()? {
+        Some(fs::read_to_string(queue)?)
+    } else {
+        None
+    };
+    let imports = local
+        .as_deref()
+        .map(drafts::replacements)
+        .transpose()?
+        .unwrap_or_default();
     let project = st.project.lock().unwrap();
     let view = st.speakers.lock().unwrap().view(&project);
     let cast = roster(st, &view)?;
@@ -330,12 +341,14 @@ fn approved_drafts(
     for &(id, hash) in &choices {
         let row = st.catalog.get(id)?;
         let name = view.labels.get(id).map_or("", |s| s.name.as_str());
-        ensure!(
-            row.status == "single" && !project.contains_key(id) && cast[name]["eleven"] != true,
-            "Для {id} есть другие правки или назначен голос ElevenLabs"
-        );
         let text = Draft::new(row).text;
         let text = text.trim();
+        ensure!(
+            row.status == "single"
+                && drafts::current(project.get(id), imports.get(id), text)
+                && cast[name]["eleven"] != true,
+            "Для {id} есть другие правки или назначен голос ElevenLabs"
+        );
         let original = st.folder(id)?.join("original.wav");
         let orig_hash = blake3::hash(&voice_live::bounded(&original, 32 << 20)?);
         let key =
@@ -384,6 +397,59 @@ fn approved_drafts(
     Ok((added, choices.len() - added))
 }
 
+fn selected_import(entry: &crate::catalog::Entry) -> Option<&crate::catalog::Take> {
+    let id = entry.selected.as_deref()?;
+    if entry.hidden || !entry.takes.iter().any(|t| t.imported.is_some()) {
+        return None;
+    }
+    entry.takes.iter().find(|t| t.id == id)
+}
+
+/// Keep published voices and approved batches ahead of the import. Use the
+/// current selection, including a subsequently approved studio replacement.
+fn append_imports(
+    st: &Studio,
+    seen: &mut Seen,
+    pack: &mut voice_live::stream::Export,
+) -> Result<()> {
+    let project = st.project.lock().unwrap();
+    let (mut added, mut skipped) = (0, 0);
+    for (id, entry) in project.iter() {
+        let Some(take) = selected_import(entry) else {
+            continue;
+        };
+        if seen.ids.contains(id) {
+            skipped += 1;
+            continue;
+        }
+        let mut route = index(st, id).with_context(|| format!("Проверь индекс оригинала {id}"))?;
+        if !seen.hashes.insert(Seen::signature(&route)?) {
+            skipped += 1;
+            continue;
+        }
+        let path = st.take_path(id, &take.id, false)?;
+        let bytes = voice_live::bounded(&path, u64::from(route.samples) * 2 + 44)?;
+        let hash = blake3::hash(&bytes).to_string();
+        if let Some(marker) = &take.imported {
+            let row = st.catalog.get(id)?;
+            ensure!(
+                marker.archive == row.archive
+                    && marker.selector == row.selector
+                    && marker.stream == row.stream
+                    && take.id == hash[..32],
+                "Импортированный дубль {id} изменился"
+            );
+        }
+        route.take = Some(hash);
+        route.story_resume(true);
+        pack.append(&route, Some(&path))?;
+        seen.ids.insert(id.clone());
+        added += 1;
+    }
+    println!("Импорт · добавлено {added}, совпадений {skipped}");
+    Ok(())
+}
+
 pub(super) fn export(st: &Studio, dir: &Path, args: &[String]) -> Result<()> {
     let cache = matches!(args, [only] if only == "--cache");
     let write = cache || args.last().is_some_and(|s| s == "--write");
@@ -403,13 +469,23 @@ pub(super) fn export(st: &Studio, dir: &Path, args: &[String]) -> Result<()> {
         .map_or(dir, tempfile::TempDir::path)
         .join("stream");
     let live = super::police_pack::live_path(st)?;
-    let (table, rev) = Table::load(&live)?;
+    let (mut table, rev) = Table::load(&live)?;
+    let imports = batches.iter().any(|arg| arg == "--imports");
+    if imports {
+        let project = st.project.lock().unwrap();
+        table.entries.retain(|route| {
+            route.take.is_some() || project.get(&route.id).and_then(selected_import).is_none()
+        });
+    }
     let mut pack = voice_live::stream::Export::new(write.then_some(dest.as_path()))?;
     pack.table(&table, &live)?;
     if !batches.is_empty() {
         let mut seen = Seen::new(&table)?;
         let mut args = batches.iter();
         while let Some(arg) = args.next() {
+            if arg == "--imports" {
+                continue;
+            }
             let drafts = arg == "--drafts";
             let batch = if drafts {
                 args.next().context("Укажи подборку после --drafts")?
@@ -433,6 +509,9 @@ pub(super) fn export(st: &Studio, dir: &Path, args: &[String]) -> Result<()> {
                 })?
             };
             println!("{batch} · добавлено {n}, совпадений {d}");
+        }
+        if imports {
+            append_imports(st, &mut seen, &mut pack)?;
         }
     }
     ensure!(

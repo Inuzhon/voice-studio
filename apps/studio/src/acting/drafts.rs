@@ -10,6 +10,7 @@ use voice_analysis::similarity;
 use voice_core::audio;
 use voice_engine::qwen;
 use voice_live::{Table, index, index_path};
+use voice_project::catalog::Entry;
 
 fn idle() -> Result<()> {
     let mut cmd = Command::new("tasklist.exe");
@@ -42,10 +43,60 @@ fn suitable(t: &str, ms: u32) -> bool {
 }
 
 const HEADER: &str = "priority\tmission\torder\tid\tms\tgroup\tlabel\tspeaker\ttext";
+const IMPORT_HEADER: &str =
+    "priority\tmission\torder\tid\tms\tgroup\tlabel\tspeaker\ttext\treplace";
+
+// An old local.tsv must never gain permission to replace a newly imported take.
+pub(super) fn replacements(data: &str) -> Result<BTreeMap<&str, &str>> {
+    let mut rows = data.lines();
+    let mut imports = BTreeMap::new();
+    match rows.next() {
+        Some(HEADER) => return Ok(imports),
+        Some(IMPORT_HEADER) => (),
+        _ => bail!("Неверный заголовок очереди"),
+    }
+    for row in rows {
+        let fields: Vec<_> = row.split('\t').collect();
+        ensure!(
+            fields.len() == 10 && voice_live::hex(fields[3], 24),
+            "Неверная строка очереди"
+        );
+        if fields[9] != "-" {
+            ensure!(
+                voice_live::hex(fields[9], 32) && imports.insert(fields[3], fields[9]).is_none(),
+                "Неверный или повторный импорт в очереди"
+            );
+        }
+    }
+    Ok(imports)
+}
+
+pub(super) fn current(entry: Option<&Entry>, expected: Option<&&str>, text: &str) -> bool {
+    match (entry, expected) {
+        (None, None) => true,
+        (Some(e), Some(&id)) => e.replaceable_import() == Some(id) && e.draft.text.trim() == text,
+        _ => false,
+    }
+}
+
+fn locked_lines(root: &Path) -> Result<HashSet<String>> {
+    let mut locked = HashSet::new();
+    for entry in fs::read_dir(root.join("acting"))? {
+        let file = entry?.path().join("locked-plan.json");
+        if file.try_exists()? {
+            let data: Vec<Value> = serde_json::from_slice(&fs::read(file)?)?;
+            locked.extend(
+                data.iter()
+                    .filter_map(|v| v["id"].as_str().map(str::to_owned)),
+            );
+        }
+    }
+    Ok(locked)
+}
 
 /// Never overwrite a curated queue. Priority is a journal hit, then the
 /// selected chapter, then the rest of the translated catalogue in story order.
-pub(super) fn queue(st: &Studio, dir: &Path, chapter: u8) -> Result<()> {
+pub(super) fn queue(st: &Studio, dir: &Path, chapter: u8, imported: bool) -> Result<()> {
     let path = dir.join("local.tsv");
     ensure!(
         !path.try_exists()?,
@@ -56,30 +107,27 @@ pub(super) fn queue(st: &Studio, dir: &Path, chapter: u8) -> Result<()> {
         .map(|m| m.id)
         .collect();
     let (book, _) = Table::load(&st.config.root.join("live"))?;
-    let mut skip: HashSet<_> = book
+    let live: HashSet<_> = book
         .entries
         .into_iter()
         .filter(|r| r.take.is_some())
         .map(|r| r.id)
         .collect();
     // Pending studio work and previous provider attempts stay on their original route.
-    for entry in fs::read_dir(st.config.root.join("acting"))? {
-        let file = entry?.path().join("locked-plan.json");
-        if !file.try_exists()? {
-            continue;
-        }
-        let data: Vec<Value> = serde_json::from_slice(&fs::read(file)?)?;
-        skip.extend(
-            data.iter()
-                .filter_map(|v| v["id"].as_str().map(str::to_owned)),
-        );
-    }
+    let locked = locked_lines(&st.config.root)?;
     let project = st.project.lock().unwrap();
     let view = st.speakers.lock().unwrap().view(&project);
     let cast = roster(st, &view)?;
     let mut rows = vec![];
     for (pos, r) in st.catalog.rows.iter().enumerate() {
-        if r.status != "single" || skip.contains(&r.id) || project.contains_key(&r.id) {
+        if r.status != "single" || locked.contains(&r.id) {
+            continue;
+        }
+        let entry = project.get(&r.id);
+        let replace = entry
+            .and_then(Entry::replaceable_import)
+            .filter(|_| imported);
+        if live.contains(&r.id) || (entry.is_some() && replace.is_none()) {
             continue;
         }
         let name = view.labels.get(&r.id).map_or("", |s| s.name.as_str());
@@ -88,7 +136,8 @@ pub(super) fn queue(st: &Studio, dir: &Path, chapter: u8) -> Result<()> {
         }
         let text = Draft::new(r).text;
         let ms = r.samples / 48;
-        if !suitable(&text, ms)
+        if !current(entry, replace.as_ref(), &text)
+            || !suitable(&text, ms)
             || name.contains(['\n', '\r', '\t'])
             || r.label.contains(['\t', '\n', '\r'])
         {
@@ -114,15 +163,20 @@ pub(super) fn queue(st: &Studio, dir: &Path, chapter: u8) -> Result<()> {
                 "{priority}\t{mission}\t{pos}\t{}\t{ms}\t{group}\t{}\t{name}\t{text}",
                 r.id, r.label
             ),
+            replace,
         ));
     }
     rows.sort_unstable_by_key(|r| (r.0, r.1, r.2));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     {
         let mut writer = std::io::BufWriter::new(tmp.as_file_mut());
-        writeln!(writer, "{HEADER}")?;
+        writeln!(writer, "{}", if imported { IMPORT_HEADER } else { HEADER })?;
         for r in &rows {
-            writeln!(writer, "{}", r.3)?;
+            if imported {
+                writeln!(writer, "{}\t{}", r.3, r.4.unwrap_or("-"))?;
+            } else {
+                writeln!(writer, "{}", r.3)?;
+            }
         }
         writer.flush()?;
     }
@@ -245,8 +299,13 @@ pub(super) fn run(st: &Studio, dir: &Path, n: usize, start: bool) -> Result<()> 
         idle()?;
     }
     let data = fs::read_to_string(dir.join("local.tsv"))?;
+    let replacements = replacements(&data)?;
     let mut lines = data.lines();
-    ensure!(lines.next() == Some(HEADER));
+    let columns = if lines.next() == Some(IMPORT_HEADER) {
+        10
+    } else {
+        9
+    };
     let folder = dir.join("drafts");
     let (book, _) = Table::load(&st.config.root.join("live"))?;
     let mut skip: HashSet<_> = book
@@ -255,8 +314,8 @@ pub(super) fn run(st: &Studio, dir: &Path, n: usize, start: bool) -> Result<()> 
         .filter(|r| r.take.is_some())
         .map(|r| r.id.clone())
         .collect();
+    skip.extend(locked_lines(&st.config.root)?);
     let project = st.project.lock().unwrap();
-    skip.extend(project.keys().cloned());
     let view = st.speakers.lock().unwrap().view(&project);
     let cast = roster(st, &view)?;
     for (id, s) in &view.labels {
@@ -264,17 +323,16 @@ pub(super) fn run(st: &Studio, dir: &Path, n: usize, start: bool) -> Result<()> 
             skip.insert(id.clone());
         }
     }
-    drop(project);
     let mut total = 0u64;
     let mut rows = vec![];
     for line in lines {
-        let f: Vec<_> = line.splitn(9, '\t').collect();
+        let f: Vec<_> = line.split('\t').collect();
         ensure!(
-            f.len() == 9 && voice_live::hex(f[3], 24),
+            f.len() == columns && voice_live::hex(f[3], 24),
             "Неверная строка очереди"
         );
         let (id, t) = (f[3], f[8]);
-        if !skip.insert(id.to_owned()) {
+        if !current(project.get(id), replacements.get(id), t) || !skip.insert(id.to_owned()) {
             continue;
         }
         let r = st.catalog.get(id)?;
@@ -289,6 +347,7 @@ pub(super) fn run(st: &Studio, dir: &Path, n: usize, start: bool) -> Result<()> 
         total += u64::from(ms);
         rows.push((id, t));
     }
+    drop(project);
     println!(
         "Кандидаты {} · {:.1} ч · {:.1} ГиБ PCM 48 кГц без исходников и дублей",
         rows.len(),
@@ -363,6 +422,36 @@ pub(super) fn run(st: &Studio, dir: &Path, n: usize, start: bool) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_pinned_queue_can_replace_an_import() -> Result<()> {
+        let line = "1".repeat(24);
+        let take = "a".repeat(32);
+        let row = format!("1\t1\t1\t{line}\t1000\tgroup\tlabel\tactor\tТекст");
+        let old = format!("{HEADER}\n{row}\n");
+        assert!(replacements(&old)?.is_empty());
+        let data = format!("{IMPORT_HEADER}\n{row}\t{take}\n");
+        let pins = replacements(&data)?;
+        assert_eq!(pins.get(line.as_str()), Some(&take.as_str()));
+        assert!(replacements(&format!("{data}{row}\t{take}")).is_err());
+        assert!(replacements(&format!("{IMPORT_HEADER}\n{row}\t../bad")).is_err());
+        let mut entry: Entry = serde_json::from_value(json!({
+            "draft":{"text":"Текст"}, "selected":take,
+            "takes":[{"id":take,"source":"test","draft":{},"metrics":{"samples":1,"peak":0.0,"rms":0.0,"lead_ms":0,"tail_ms":0},
+            "created":1,"raw_ms":1,"ratio":1,"gain":0,"offset":0,"reference":"",
+            "imported":{"pack":"pack","archive":"audio.rpf","selector":"a/b","stream":"1","at":1}}]
+        }))?;
+        let expected = pins.get(line.as_str());
+        assert!(!current(None, expected, "Текст"));
+        assert!(!current(Some(&entry), None, "Текст"));
+        assert!(current(Some(&entry), expected, "Текст"));
+        assert!(!current(Some(&entry), expected, "Правка"));
+        entry.hidden = true;
+        assert!(!current(Some(&entry), expected, "Текст"));
+        entry.hidden = false;
+        entry.takes[0].imported = None;
+        assert!(!current(Some(&entry), expected, "Текст"));
+        Ok(())
+    }
     #[test]
     fn block_game() {
         assert!(playing("\"vodka.exe\",\"1\""));

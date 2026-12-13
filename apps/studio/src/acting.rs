@@ -173,7 +173,10 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
         [cmd, rest @ ..] if cmd == "stream-export" => checked::export(st, &dir, rest),
-        [cmd, chapter] if cmd == "draft-queue" => drafts::queue(st, &dir, chapter.parse()?),
+        [cmd, chapter] if cmd == "draft-queue" => drafts::queue(st, &dir, chapter.parse()?, false),
+        [cmd, chapter, flag] if cmd == "draft-queue" && flag == "--imported" => {
+            drafts::queue(st, &dir, chapter.parse()?, true)
+        }
         [cmd] if cmd == "draft-list" => drafts::run(st, &dir, 0, false),
         [cmd, n] if cmd == "draft-prepare" => drafts::run(st, &dir, n.parse()?, false),
         [cmd, n, flag] if cmd == "draft-run" && flag == "--start" => {
