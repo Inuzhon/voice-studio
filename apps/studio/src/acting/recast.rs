@@ -109,7 +109,42 @@ fn check_fit(pick: &Pick, job: &batch::Trial, check: &Value) -> Result<()> {
     Ok(())
 }
 
-fn role_info(st: &Studio, role: &str) -> Result<(Value, Option<String>)> {
+struct Assignment {
+    profile: String,
+    voice: String,
+    actor: Option<String>,
+}
+
+// The paid renderer checked the exact premade name and voice against the
+// provider. Reuse that binding only for a new standalone story route. Never
+// interpret a stock label as the receipt for a cloned character.
+fn stock_assignment(job: &batch::Trial, standalone: bool, previous: &str) -> Result<Assignment> {
+    let name = job
+        .profile
+        .strip_prefix("stock:")
+        .context("Нет имени голоса")?;
+    ensure!(
+        standalone
+            && previous.is_empty()
+            && job.mode == "story"
+            && job.key == format!("{}-{}-story", job.role, job.id)
+            && !name.is_empty()
+            && name.len() <= 64
+            && name.chars().all(|c| c.is_alphabetic() || c == '-')
+            && !job.voice.is_empty()
+            && job.voice.len() <= 128
+            && job.voice.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "Проверь готовый голос {}",
+        job.role
+    );
+    Ok(Assignment {
+        profile: job.profile.clone(),
+        voice: job.voice.clone(),
+        actor: None,
+    })
+}
+
+fn role_info(st: &Studio, role: &str) -> Result<Assignment> {
     ensure!(valid_role(role), "Укажи код роли");
     let receipt = data(&st.config.root.join(format!("lead-cast/{role}-eleven.json")))?;
     let story_info = st.config.root.join(format!("lead-cast/{role}-story.json"));
@@ -120,7 +155,11 @@ fn role_info(st: &Studio, role: &str) -> Result<(Value, Option<String>)> {
     } else {
         None
     };
-    Ok((receipt, actor))
+    Ok(Assignment {
+        profile: crate::arg(&receipt, "profile")?.to_owned(),
+        voice: crate::arg(&receipt, "id")?.to_owned(),
+        actor,
+    })
 }
 
 pub(super) fn run(
@@ -179,17 +218,33 @@ pub(super) fn run(
             let id = &pick.id;
             let job = by_id.get(id).context("Нет реплики в плане")?;
             let row = st.catalog.get(id)?;
-            let (receipt, actor) = match cast.entry(job.role.clone()) {
-                std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert(role_info(st, &job.role)?)
-                }
+            ensure!(valid_role(&job.role), "Укажи код роли");
+            let stock = if job.profile.starts_with("stock:") {
+                let info = stock_assignment(job, stream && role.is_none(), &pick.previous)?;
+                ensure!(
+                    !st.config
+                        .root
+                        .join(format!("lead-cast/{}-eleven.json", job.role))
+                        .try_exists()?,
+                    "Для {} уже есть свой голос",
+                    job.role
+                );
+                Some(info)
+            } else {
+                None
+            };
+            let assignment = match cast.entry(job.role.clone()) {
+                std::collections::btree_map::Entry::Vacant(slot) => slot.insert(match stock {
+                    Some(info) => info,
+                    None => role_info(st, &job.role)?,
+                }),
                 std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
             };
             ensure!(
                 story::recorded(row, job)
                     && role.is_none_or(|r| r == job.role)
-                    && receipt["profile"] == job.profile
-                    && receipt["id"] == job.voice,
+                    && assignment.profile == job.profile
+                    && assignment.voice == job.voice,
                 "Другой персонаж или голос {}",
                 row.label
             );
@@ -219,7 +274,7 @@ pub(super) fn run(
                         && entry.trash.is_empty()
                         && entry.takes.len() <= 1
                         && (entry.draft.actor.is_empty()
-                            || Some(&entry.draft.actor) == actor.as_ref()),
+                            || Some(&entry.draft.actor) == assignment.actor.as_ref()),
                     "В студии есть другие правки {}",
                     row.label
                 );
@@ -352,6 +407,27 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_is_only_for_new_standalone_story_lines() -> Result<()> {
+        let mut job: batch::Trial = serde_json::from_value(json!({
+            "id":"a".repeat(24),"role":"guest","text":"А?", "mode":"story",
+            "profile":"stock:Alex","voice":"sample","key":format!("guest-{}-story", "a".repeat(24)),
+            "tag":"","tuning":{"stability":50,"similarity":90}
+        }))?;
+        assert_eq!(stock_assignment(&job, true, "")?.voice, job.voice);
+        assert!(stock_assignment(&job, false, "").is_err());
+        assert!(stock_assignment(&job, true, &"b".repeat(64)).is_err());
+        job.mode = "scripted".into();
+        assert!(stock_assignment(&job, true, "").is_err());
+        job.mode = "story".into();
+        job.profile = "stock:".into();
+        assert!(stock_assignment(&job, true, "").is_err());
+        job.profile = "stock:Alex".into();
+        job.key.push_str("-other");
+        assert!(stock_assignment(&job, true, "").is_err());
+        Ok(())
+    }
 
     #[test]
     fn approval_only_covers_a_specific_transcription_disagreement() -> Result<()> {
