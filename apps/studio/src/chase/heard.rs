@@ -4,51 +4,12 @@ use super::*;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use voice_project::misses::{LineHits as Hits, snapshot as journal};
 
 const CENTRAL: &str = "0xd22595cd38f2e2ed";
 const HELI: &str = "0x8d69c701181f6777";
 const PED: &str = "0xdba16ef85233fb29";
 const LIMIT: usize = 10_000;
-
-#[derive(Default, Copy, Clone)]
-struct Hits {
-    count: usize,
-    last: u64,
-}
-
-fn journal(dir: &Path) -> Result<HashMap<String, Hits>> {
-    let mut events = HashSet::new();
-    let mut hits = HashMap::<String, Hits>::new();
-    for filename in ["missing.1.jsonl", "missing.jsonl"] {
-        let path = dir.join(filename);
-        if !path.try_exists()? {
-            continue;
-        }
-        let f = File::open(path)?;
-        let size = f.metadata()?.len();
-        ensure!(size <= 2 << 20, "Журнал превышает лимит движка");
-        // Read a bounded snapshot. An incomplete append can be picked up next time.
-        for bytes in BufReader::new(f.take(size)).split(b'\n') {
-            let Ok(event) = serde_json::from_slice::<voice_live::Miss>(&bytes?) else {
-                continue;
-            };
-            if !voice_live::hex(&event.id, 24) || event.at_ms > 8_640_000_000_000_000 {
-                continue;
-            }
-            if events.insert((
-                event.pid,
-                event.session_ms.unwrap_or_default(),
-                event.seq,
-                event.at_ms,
-            )) {
-                let h = hits.entry(event.id).or_default();
-                h.count += 1;
-                h.last = h.last.max(event.at_ms);
-            }
-        }
-    }
-    Ok(hits)
-}
 
 fn localized(path: &Path) -> Result<HashSet<String>> {
     let mut done = HashSet::new();
@@ -192,7 +153,9 @@ fn save(dir: &Path, rows: &[Heard]) -> Result<()> {
 }
 
 pub(super) fn collect(cfg: &Config, dir: &Path) -> Result<()> {
-    let hits = journal(&cfg.root.join("live"))?;
+    let mut hits = journal(&cfg.root.join("live"))?;
+    let project = voice_project::catalog::load_project(&cfg.root)?;
+    hits.retain(|id, _| !project.get(id).is_some_and(|r| r.hidden));
     let rows = select(&cfg.root.join("chase"), &hits)?;
     save(dir, &rows)
 }

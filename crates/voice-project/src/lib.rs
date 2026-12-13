@@ -2,6 +2,7 @@
 //! Works with local project files without starting the Studio server.
 pub mod catalog;
 pub mod editor;
+pub mod misses;
 pub mod profiles;
 pub mod ranking;
 pub mod story;

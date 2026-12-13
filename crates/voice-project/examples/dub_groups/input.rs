@@ -287,10 +287,8 @@ pub(super) fn load(
             inv.hidden.insert(id(&k)?);
         }
     }
-    let log = root.join("live/missing.jsonl");
-    if log.exists() {
-        inv.heard = events(BufReader::new(File::open(log)?))?;
-    }
+    inv.heard = events(&root.join("live"))?;
+    inv.heard.retain(|id, _| !inv.hidden.contains(id));
     inv.audio.reserve(1_710_000);
     main_catalog(inv, dir, index)?;
     ambient(inv, dir, root)?;
@@ -312,31 +310,30 @@ pub(super) fn load(
     Ok(())
 }
 
-fn events(mut log: impl BufRead) -> Result<HashMap<Id, u64>> {
-    let mut heard = HashMap::new();
-    let mut line = String::new();
-    while log.read_line(&mut line)? > 0 {
-        if !line.trim().is_empty() {
-            let event: Value = match serde_json::from_str(&line) {
-                Ok(v) => v,
-                // A running game may be halfway through its last write.
-                Err(e) if e.is_eof() && !line.ends_with('\n') => break,
-                Err(e) => return Err(e.into()),
-            };
-            *heard.entry(id(field(&event, "id"))?).or_default() += 1;
-        }
-        line.clear();
-    }
-    Ok(heard)
+fn events(live: &Path) -> Result<HashMap<Id, u64>> {
+    voice_project::misses::snapshot(live)?
+        .into_iter()
+        .map(|(key, hits)| Ok((id(&key)?, hits.count as u64)))
+        .collect()
 }
 
 #[test]
-fn log_counts_repeats_and_only_allows_an_incomplete_tail() {
-    let row = "{\"id\":\"123456789012345678901234\"}\n";
-    let log = format!("{row}{row}{{");
-    assert_eq!(
-        events(log.as_bytes()).unwrap()[&0x123456789012345678901234],
-        2
-    );
-    assert!(events(b"{\n".as_slice()).is_err());
+fn log_counts_repeats_and_only_allows_an_incomplete_tail() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let live = temp.path().join("live");
+    let stream = temp.path().join("acting/release/stream");
+    fs::create_dir(&live)?;
+    fs::create_dir_all(&stream)?;
+    let hit = |seq| {
+        format!(
+            "{}\n",
+            serde_json::json!({"pid":42,"seq":seq,"at_ms":seq,"id":"123456789012345678901234"})
+        )
+    };
+    fs::write(live.join("missing.jsonl"), hit(1))?;
+    fs::write(stream.join("missing.jsonl"), hit(1) + &hit(2) + "{")?;
+    assert_eq!(events(&live)?[&0x123456789012345678901234], 2);
+    fs::write(stream.join("missing.jsonl"), "{\n")?;
+    assert!(events(&live).is_err());
+    Ok(())
 }
