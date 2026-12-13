@@ -112,12 +112,14 @@ test('пропуски всех сборок сохраняют источник
   test.skip(live, 'Только изолированный каталог')
   await fixture(page)
   const release = 'stream:story-release-01'
+  const next = 'stream:story-release-02'
   const trial = 'pause:ef12345678901234'
   const at = Date.UTC(2026, 11, 12, 14)
   const builds = [
     { id: 'live', total: 3 },
-    { id: trial, total: 2 },
+    { id: trial, total: 3, table: false },
     { id: release, total: 2 },
+    { id: next, total: 0, table: true },
   ]
   const summary = {
     waiting: 2,
@@ -130,6 +132,8 @@ test('пропуски всех сборок сохраняют источник
     if (req.op !== 'liveStatus') return route.fallback()
     if (!req.missing) return route.fulfill({ json: { ...summary, tracked: 3, published: 1 } })
     const selected = req.build === release
+    const table = req.checkBuild || req.build
+    const pending = table === next
     const item = {
       id: '1',
       text: lines[0].ru,
@@ -145,34 +149,47 @@ test('пропуски всех сборок сохраняют источник
       ],
     }
     const rows = [
-      { ...item, inBuild: selected },
+      { ...item, inBuild: pending || table === release },
       {
         ...item,
         id: '2',
+        inBuild: pending,
         text: lines[1].ru,
         label: 'INTRO_1',
         count: 1,
         builds: [{ id: release, count: 1 }],
       },
+      {
+        ...item,
+        id: '3',
+        text: 'Уже записано в студии',
+        label: 'INTRO_2',
+        inLive: true,
+        count: 1,
+        builds: [{ id: trial, count: 1 }],
+      },
     ]
-    const items = selected ? (req.unresolved ? [] : [rows[0]]) : rows
+    const history = selected ? rows.slice(0, 1) : rows
+    const resolved = pending ? ['1', '2'] : table === release ? ['1', '3'] : ['3']
+    const remaining = history.filter((row) => !resolved.includes(row.id))
+    const items = req.unresolved ? remaining : history
     const sessions = [{ pid: 42, session_ms: at, at_ms: at, total: 2, builds: [release] }]
     return route.fulfill({
       json: {
         ...summary,
         missing: {
           builds,
-          buildPublished: selected ? 345 : null,
+          buildPublished: pending ? 400 : table === release ? 345 : null,
           sessions,
           selected: 0,
           offset: 0,
           limit: 50,
-          remaining: selected ? 0 : 2,
-          unique: selected ? 1 : 2,
-          total: selected ? 2 : 5,
+          remaining: remaining.length,
+          unique: history.length,
+          total: selected ? 2 : 6,
           matched: items.length,
           items,
-          resolved: selected ? ['1'] : [],
+          resolved,
           skipped: 0,
         },
       },
@@ -181,21 +198,37 @@ test('пропуски всех сборок сохраняют источник
   await page.goto('/')
   await page.getByTitle('Пропуски', { exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Пропуски в игре' })
-  const source = dialog.getByLabel('Сборка озвучки')
+  const source = dialog.getByLabel('История', { exact: true })
+  const check = dialog.getByLabel('Проверять подмены', { exact: true })
   await expect(source).toHaveValue('')
-  await expect(dialog.getByText('Разных пропусков 2 · воспроизведений 5')).toBeVisible()
+  await expect(check).toHaveValue('')
+  await expect(check.locator('option[value="' + trial + '"]')).toHaveCount(0)
+  await expect(dialog.getByText('Разных пропусков 3 · воспроизведений 6')).toBeVisible()
   await expect(dialog.locator('.miss-origins').first()).toContainText(
     'Основная × 3 / Паузы · ef12345678901234 × 2',
   )
-  await dialog.screenshot({ path: testInfo.outputPath('combined.png') })
   const selection = dialog.getByLabel('Игровой сеанс')
+  const row = dialog.locator('.miss-row')
+  await check.selectOption(next)
+  await expect(source).toHaveValue('')
+  await expect(dialog.getByText('400', { exact: true })).toBeVisible()
+  await expect(dialog.locator('.miss-totals strong').nth(1)).toHaveText('1')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('В основной таблице есть дубль')
+  await expect(row.getByRole('button', { name: 'В озвучку', exact: true })).toHaveCount(0)
+  await dialog.screenshot({ path: testInfo.outputPath('combined.png') })
   await selection.selectOption('42/' + at)
+  await check.selectOption('live')
+  await expect(selection).toHaveValue('42/' + at)
+  await expect(row).toHaveCount(2)
   await source.selectOption(release)
   await expect(selection).toHaveValue('')
+  await expect(check).toHaveValue('live')
+  await expect(row).toHaveCount(1)
+  await check.selectOption('')
   await expect(dialog.getByText('Для всех записанных пропусков подключены дубли.')).toBeVisible()
   await expect(dialog.getByText('345', { exact: true })).toBeVisible()
   await dialog.getByLabel('Только без подмены').uncheck()
-  const row = dialog.locator('.miss-row')
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('В сборке')
   await expect(row.getByRole('button', { name: 'В озвучку', exact: true })).toHaveCount(0)

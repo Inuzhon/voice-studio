@@ -184,7 +184,8 @@ impl Cache {
 
     fn page(&mut self, catalog: &Catalog, hidden: &HashSet<String>, v: &Value) -> Result<Value> {
         let key = v["build"].as_str().unwrap_or_default();
-        ensure!(key.len() <= 64, "Неверная сборка");
+        let check = v["checkBuild"].as_str().unwrap_or_default();
+        ensure!(key.len() <= 64 && check.len() <= 64, "Неверная сборка");
         let builds = &self.journal.builds;
         let build = builds.get(key);
         let empty_counts = voice_project::misses::Counts::default();
@@ -193,15 +194,24 @@ impl Cache {
         } else {
             build.map_or(&empty_counts, |b| &b.counts)
         };
-        let (extra, edition_error) = match build.filter(|_| key != "live") {
-            Some(b) => match self.releases.read(key, b) {
-                Ok(set) => (set, set.is_none()),
-                Err(_) => (None, true),
+        // History and playback can belong to different builds. An explicit
+        // playback choice is exact, even if a newer live take already exists.
+        // With no selection preserve the shared work queue's union with live.
+        let table = if check.is_empty() { key } else { check };
+        let (extra, edition_error) = match table {
+            "" | "live" => (None, false),
+            _ => match builds.get(table) {
+                Some(b) => match self.releases.read(table, b) {
+                    Ok(Some(set)) => (Some(set), false),
+                    _ => (None, true),
+                },
+                None => (None, !check.is_empty()),
             },
-            None => (None, false),
         };
-        let is_active =
-            |id: &str| self.active.contains(id) || extra.is_some_and(|ids| ids.contains(id));
+        let include_live = check.is_empty() || extra.is_none();
+        let is_active = |id: &str| {
+            (include_live && self.active.contains(id)) || extra.is_some_and(|ids| ids.contains(id))
+        };
         let mut skipped = 0;
         let mut sources = Vec::new();
         for (name, b) in builds {
@@ -217,7 +227,10 @@ impl Cache {
                 || key == name
                 || b.dir.join("global-v1.bin").is_file()
             {
-                sources.push(json!({"id":name,"total":total,"at_ms":last,"failed":b.failed}));
+                sources.push(
+                    json!({"id":name,"total":total,"at_ms":last,"failed":b.failed,
+                    "table":name=="live" || b.dir.join("current.json").is_file()}),
+                );
             }
         }
         let mut sessions = counts
@@ -392,7 +405,7 @@ impl Cache {
                     Value::Null
                 } else {
                     json!({
-                        "pick": !is_active(id) && !self.picks.contains_key(id),
+                        "pick": !is_active(id) && !self.active.contains(id) && !self.picks.contains_key(id),
                         "recognize": !self.recognizing.contains(id) && catalog.get(id).is_ok_and(batch::recognizable)
                     })
                 };

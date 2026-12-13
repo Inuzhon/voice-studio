@@ -75,6 +75,8 @@ export function Misses({
   const [picked, setPicked] = useState(false)
   const [group, setGroup] = useState('')
   const [build, setBuild] = useState('')
+  const [checkBuild, setCheckBuild] = useState('')
+  const table = checkBuild || build || 'live'
   const [order, setOrder] = useState('frequency')
   const [unresolved, setUnresolved] = useState(true)
   const [selected, setSelected] = useState('')
@@ -104,6 +106,7 @@ export function Misses({
         ...(markedIds.current.length && { ids: markedIds.current }),
         ...(selection && { pid, session_ms }),
         ...(build && { build }),
+        ...(checkBuild && { checkBuild }),
         unresolved,
         order,
         group,
@@ -113,18 +116,18 @@ export function Misses({
         limit: 50,
       })
       return response.missing
-    }, [unresolved, selection, search, offset, order, group, picked, build]),
+    }, [unresolved, selection, search, offset, order, group, picked, build, checkBuild]),
   )
   useEffect(() => {
     onBuild(
-      build && log
+      (build || checkBuild || selection) && log
         ? {
             remaining: log.remaining,
-            published: build === 'live' ? undefined : (log.buildPublished ?? null),
+            published: table === 'live' || log.buildError ? undefined : (log.buildPublished ?? null),
           }
         : undefined,
     )
-  }, [build, log, onBuild])
+  }, [build, checkBuild, selection, table, log, onBuild])
   const previous = useRef(eventKey)
   useEffect(() => {
     if (previous.current !== eventKey) {
@@ -149,7 +152,8 @@ export function Misses({
       }
     })
   const builds = log?.builds ?? []
-  const showBuilds = builds.length > 1 || !!build || builds.some((b) => b.id !== 'live')
+  const tables = builds.filter((b) => b.id !== 'live' && b.table !== false)
+  const showBuilds = !!build || !!checkBuild || builds.some((b) => b.id !== 'live')
   const showCurrent =
     !!current &&
     (!build || build === 'live' || log?.sessions.some((s) => key(s.pid, s.session_ms) === current))
@@ -160,27 +164,60 @@ export function Misses({
   return (
     <>
       {showBuilds && (
-        <select
-          aria-label="Сборка озвучки"
-          className="miss-build"
-          value={build}
-          onChange={(e) => {
-            stop()
-            setBuild(e.target.value)
-            setSelected('')
-            setOffset(0)
-          }}
-        >
-          <option value="">Все сборки · без повторного учёта копий</option>
-          {build && !builds.some((b) => b.id === build) && (
-            <option value={build}>{edition(build)}</option>
-          )}
-          {builds.map((b) => (
-            <option key={b.id} value={b.id}>
-              {edition(b.id)} · × {b.total}
-            </option>
-          ))}
-        </select>
+        <div className="wf-grid">
+          <label className="wf-field">
+            История
+            <select
+              aria-label="История"
+              className="miss-build"
+              title={build ? edition(build) : 'Все сборки без повторного учёта копий'}
+              value={build}
+              onChange={(e) => {
+                stop()
+                setBuild(e.target.value)
+                setSelected('')
+                setOffset(0)
+              }}
+            >
+              <option value="">Все сборки</option>
+              {build && !builds.some((b) => b.id === build) && (
+                <option value={build}>{edition(build)}</option>
+              )}
+              {builds.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {edition(b.id)} · × {b.total}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="wf-field">
+            Проверять подмены
+            <select
+              aria-label="Проверять подмены"
+              className="miss-build"
+              title={checkBuild ? edition(checkBuild) : 'Автоматически по выбранной истории'}
+              value={checkBuild}
+              onChange={(e) => {
+                stop()
+                setCheckBuild(e.target.value)
+                setOffset(0)
+              }}
+            >
+              <option value="">
+                {build && build !== 'live' ? 'Авто · основная и выбранная' : 'Авто · основная'}
+              </option>
+              <option value="live">Только основная</option>
+              {checkBuild && checkBuild !== 'live' && !tables.some((b) => b.id === checkBuild) && (
+                <option value={checkBuild}>{edition(checkBuild)}</option>
+              )}
+              {tables.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {edition(b.id)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       )}
       <div className="wf-grid miss-filters">
         <select
@@ -331,9 +368,11 @@ export function Misses({
             </p>
           )}
           {log.buildMissing && <p className="warn">Сборка больше не найдена. Выбери другой журнал.</p>}
-          {build && build !== 'live' && log.buildPublished != null && (
+          {table !== 'live' && log.buildPublished != null && (
             <small>
-              Подмены проверены по выбранной сборке и основной таблице. Очередь озвучки общая.
+              {checkBuild
+                ? 'Учитываются только дубли выбранной сборки. Очередь озвучки общая.'
+                : 'Подмены проверены по выбранной сборке и основной таблице. Очередь озвучки общая.'}
             </small>
           )}
           {log.discovery && <p className="warn">{log.discovery}</p>}
@@ -370,12 +409,15 @@ export function Misses({
                     </small>
                     {resolved.has(item.id) && (
                       <span className="good">
-                        {build && build !== 'live'
+                        {table !== 'live' && !log.buildError
                           ? item.inBuild
                             ? 'В сборке'
                             : 'В основной таблице'
                           : 'Дубль подключён'}
                       </span>
+                    )}
+                    {!resolved.has(item.id) && item.inLive && (
+                      <span className="warn">В основной таблице есть дубль</span>
                     )}
                   </div>
                   <span>
@@ -466,7 +508,7 @@ export function Misses({
                         {decoding ? 'Распознаём…' : 'Распознать'}
                       </button>
                     )}
-                    {canEdit && (!resolved.has(item.id) || item.pickedBy) && (
+                    {canEdit && ((!resolved.has(item.id) && !item.inLive) || item.pickedBy) && (
                       <button
                         className="btn"
                         disabled={busy}

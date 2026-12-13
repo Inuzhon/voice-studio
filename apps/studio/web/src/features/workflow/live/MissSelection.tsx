@@ -20,7 +20,7 @@ export function useMissSelection(log?: MissLog) {
     for (const item of log?.items ?? []) {
       options.set(item.id, {
         recognize: item.recognition === 'available',
-        pick: !resolved.has(item.id) && !item.pickedBy,
+        pick: !resolved.has(item.id) && !item.inLive && !item.pickedBy,
       })
     }
     return options

@@ -47,7 +47,7 @@ export interface MissLog {
   selection?: Record<string, { pick: boolean; recognize: boolean } | null>
   selected: number
   discovery?: string
-  builds?: Array<{ id: string; total: number; at_ms: number; failed: boolean }>
+  builds?: Array<{ id: string; total: number; at_ms: number; failed: boolean; table?: boolean }>
   buildError?: boolean
   buildMissing?: boolean
   buildPublished?: number | null

@@ -220,16 +220,14 @@ fn replaces_growing_file_without_losing_other_builds_and_recovers_bad_segment() 
     Ok(())
 }
 
-#[test]
-fn selected_build_uses_its_own_published_ids_without_editing_live() -> Result<()> {
-    let st = Fixture::new()?;
+fn story_release(st: &Fixture) -> Result<(PathBuf, Route, String)> {
     let id = &st.catalog.rows[0].id;
     let dir = st.root().join("acting/story-release-01/stream");
     fs::create_dir_all(dir.parent().unwrap())?;
     let data = voice_core::audio::encoded(&vec![100; 960])?;
     let wav = st.root().join("take.wav");
     fs::write(&wav, &data)?;
-    let mut route = Route {
+    let route = Route {
         id: id.clone(),
         samples: 960,
         skip: 0,
@@ -245,6 +243,71 @@ fn selected_build_uses_its_own_published_ids_without_editing_live() -> Result<()
     export.append(&route, Some(&wav))?;
     let report = export.finish()?;
     fs::write(dir.join("global-v1.bin"), b"fixture")?;
+    Ok((dir, route, report.index.unwrap()))
+}
+
+#[test]
+fn check_new_release_against_all_history_or_one_session_before_play() -> Result<()> {
+    let st = Fixture::new()?;
+    let (_dir, mut route, _) = story_release(&st)?;
+    let id = &st.catalog.rows[0].id;
+    let live_only = "a".repeat(24);
+    let neither = "b".repeat(24);
+    let live = st.root().join("live");
+    let pause = st.temp.path().join("voice-pause-trials/0000000000000001");
+    fs::create_dir_all(&pause)?;
+    route.id = live_only.clone();
+    fs::write(
+        live.join("current.json"),
+        serde_json::to_vec(&json!({"version":1,"entries":[route]}))?,
+    )?;
+    fs::write(
+        live.join("missing.jsonl"),
+        hit(id, 1, 1) + &hit(&live_only, 2, 1),
+    )?;
+    fs::write(
+        pause.join("missing.jsonl"),
+        hit(id, 1, 1) + &hit(&neither, 3, 2),
+    )?;
+    let mut q = json!({"op":"liveStatus","missing":true,"unresolved":true,
+        "checkBuild":"stream:story-release-01","ids":[id,live_only,neither]});
+    let result = st.poll(q.clone())?;
+    let log = &result["missing"];
+    assert_eq!(log["total"], 3);
+    assert_eq!(log["remaining"], 2);
+    assert_eq!(log["buildPublished"], 1);
+    assert_eq!(log["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(log["items"][0]["id"], neither);
+    assert_eq!(log["items"][1]["id"], live_only);
+    assert_eq!(log["items"][1]["inLive"], true);
+    assert_eq!(log["selection"][&live_only]["pick"], false);
+    assert_eq!(log["selection"][id]["pick"], false);
+    assert_eq!(log["selection"][&neither]["pick"], true);
+    q["pid"] = json!(42);
+    q["session_ms"] = json!(1);
+    let by_session = st.poll(q.clone())?;
+    assert_eq!(by_session["missing"]["remaining"], 1);
+    assert_eq!(by_session["missing"]["items"][0]["id"], live_only);
+    q["build"] = json!("pause:0000000000000001");
+    let in_pause = st.poll(q.clone())?;
+    assert_eq!(in_pause["missing"]["total"], 1);
+    assert_eq!(in_pause["missing"]["remaining"], 0);
+    assert_eq!(in_pause["waiting"], 2);
+    q["checkBuild"] = json!("live");
+    let original = st.poll(q.clone())?;
+    assert_eq!(original["missing"]["remaining"], 1);
+    assert_eq!(original["missing"]["items"][0]["id"], *id);
+    assert_eq!(original["missing"]["buildError"], false);
+    q["checkBuild"] = json!("../unknown");
+    assert_eq!(st.poll(q)?["missing"]["buildError"], true);
+    Ok(())
+}
+
+#[test]
+fn selected_build_uses_its_own_published_ids_without_editing_live() -> Result<()> {
+    let st = Fixture::new()?;
+    let id = &st.catalog.rows[0].id;
+    let (dir, mut route, index) = story_release(&st)?;
     let before = st.poll(json!({"op":"liveStatus","missing":true}))?;
     assert_eq!(
         before["missing"]["builds"][0]["id"],
@@ -263,10 +326,7 @@ fn selected_build_uses_its_own_published_ids_without_editing_live() -> Result<()
     assert_eq!(log["waiting"], 1);
     q["unresolved"] = json!(false);
     assert_eq!(st.poll(q.clone())?["missing"]["items"][0]["inBuild"], true);
-    fs::write(
-        dir.join(format!("indices/{}.bin", report.index.unwrap())),
-        b"corrupt",
-    )?;
+    fs::write(dir.join(format!("indices/{index}.bin")), b"corrupt")?;
     let invalid = st.poll(q.clone())?;
     assert_eq!(invalid["missing"]["buildError"], true);
     assert_eq!(invalid["missing"]["remaining"], 1);
@@ -350,6 +410,16 @@ fn configured_misses_summary() -> Result<()> {
             build.skipped(),
             build.failed
         );
+        if let Some(table) = edition {
+            let remaining = c
+                .journal
+                .merged
+                .all
+                .visible(&hidden)
+                .filter(|(id, _)| !table.contains(*id))
+                .count();
+            eprintln!("  Вся история · {remaining} без подмены в {name}");
+        }
     }
     let total = &c.journal.merged.all;
     eprintln!(
