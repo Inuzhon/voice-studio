@@ -1,0 +1,1023 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Voice Studio · Повторы и смета</title>
+    <style>
+      :root {
+        --ink: #f3f5f7;
+        --muted: #a3afbf;
+        --plate: #191e26;
+        --stroke: #303846;
+        --a: #ffbf62;
+        --g: #71e2c5;
+        --grey: #20262e;
+        color-scheme: dark;
+        font:
+          15px/1.5 'Segoe UI',
+          system-ui,
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #101319;
+        color: var(--ink);
+      }
+      main {
+        max-width: 1180px;
+        margin: auto;
+        padding: 28px 32px 64px;
+      }
+      header,
+      .row,
+      .links,
+      .controls,
+      .filters {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      header,
+      .row {
+        justify-content: space-between;
+      }
+      header {
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--stroke);
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(1.7rem, 4vw, 2.7rem);
+        line-height: 1.13;
+        letter-spacing: -0.03em;
+      }
+      h2 {
+        font-size: 1.3rem;
+        letter-spacing: -0.02em;
+      }
+      h3 {
+        font-size: 1rem;
+      }
+      p {
+        color: var(--muted);
+        max-width: 88ch;
+      }
+      p + p,
+      .box p {
+        margin-top: 7px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 650;
+        font-size: 1.1rem;
+      }
+      .brand svg {
+        color: var(--a);
+      }
+      .tag {
+        font-size: 12px;
+        letter-spacing: 0.11em;
+        text-transform: uppercase;
+        color: var(--g);
+        font-weight: 600;
+      }
+      .tag:before {
+        content: '';
+        background: currentColor;
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        margin: 0 7px 2px 0;
+      }
+      a {
+        color: var(--g);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      small,
+      .dim,
+      label {
+        color: var(--muted);
+        font-size: 0.87rem;
+      }
+      section {
+        margin-top: 28px;
+      }
+      section > p {
+        margin-top: 9px;
+      }
+      .box {
+        padding: 21px;
+        border-radius: 15px;
+        border: 1px solid var(--stroke);
+        background: var(--plate);
+      }
+      .overview,
+      .lists {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+      }
+      .overview {
+        margin-top: 21px;
+      }
+      .big {
+        font-size: clamp(1.7rem, 3vw, 2.2rem);
+        font-weight: 650;
+        line-height: 1.2;
+        letter-spacing: -0.03em;
+        margin: 8px 0;
+      }
+      .money {
+        color: var(--a);
+      }
+      .good {
+        color: var(--g);
+      }
+      .mono,
+      .big,
+      td,
+      .metric {
+        font-variant-numeric: tabular-nums;
+      }
+      .mono {
+        font-family: Consolas, monospace;
+        font-size: 0.86rem;
+        overflow-wrap: anywhere;
+      }
+      #edition {
+        margin-top: 8px;
+      }
+      .controls {
+        margin: 22px 0;
+        align-items: flex-end;
+        gap: 24px;
+      }
+      .controls label {
+        flex: 1;
+        min-width: 140px;
+      }
+      input,
+      select,
+      button {
+        font: inherit;
+        border: 1px solid #414a59;
+        background: #10151c;
+        border-radius: 8px;
+        color: var(--ink);
+        padding: 9px 12px;
+        max-width: 100%;
+      }
+      input,
+      select {
+        width: 100%;
+        margin-top: 6px;
+      }
+      button {
+        cursor: pointer;
+        background: var(--grey);
+        font-weight: 550;
+        font-size: 0.9rem;
+      }
+      button:disabled {
+        opacity: 0.48;
+        cursor: default;
+      }
+      button:hover:not(:disabled),
+      button:focus-visible {
+        border-color: var(--a);
+        color: var(--a);
+      }
+      input:focus-visible,
+      select:focus-visible,
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid var(--g);
+        outline-offset: 3px;
+      }
+      input[type='range'] {
+        accent-color: var(--a);
+        height: 34px;
+        padding: 0;
+        cursor: pointer;
+        vertical-align: middle;
+      }
+      output {
+        color: var(--ink);
+        float: right;
+      }
+      .scroller {
+        overflow: auto;
+        margin-top: 12px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        white-space: nowrap;
+        font-size: 0.94rem;
+      }
+      td,
+      th {
+        text-align: right;
+        border-top: 1px solid var(--stroke);
+        padding: 12px 9px;
+      }
+      td:first-child,
+      th:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 0;
+      }
+      th {
+        font-weight: 500;
+        letter-spacing: 0.012em;
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      td.price {
+        color: var(--a);
+        font-weight: 620;
+      }
+      .bar {
+        height: 7px;
+        background: #303846;
+        border-radius: 8px;
+        width: 100%;
+        min-width: 112px;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        min-width: 1px;
+        background: var(--a);
+        border-radius: 8px;
+      }
+      .budget {
+        padding: 10px 0 0;
+      }
+      .estimate small {
+        font-size: 1rem;
+        letter-spacing: normal;
+        font-weight: 500;
+      }
+      .estimate {
+        font-size: clamp(2rem, 4.4vw, 3rem);
+        color: var(--a);
+        font-weight: 670;
+        letter-spacing: -0.035em;
+      }
+      .note {
+        font-size: 0.9rem;
+        padding: 13px 15px;
+        border-left: 3px solid var(--a);
+        background: #262523;
+        color: #f1dfbf;
+        max-width: none;
+        border-radius: 0 9px 9px 0;
+        margin-top: 16px !important;
+      }
+      summary {
+        cursor: pointer;
+        margin-top: 18px;
+        color: var(--g);
+        font-weight: 600;
+      }
+      details {
+        padding-top: 2px;
+      }
+      details[open] summary {
+        margin-bottom: 13px;
+      }
+      .filters {
+        margin: 12px 0 15px;
+        align-items: flex-end;
+      }
+      .filters label {
+        flex: 1;
+        min-width: 155px;
+      }
+      .filters label:last-child {
+        flex: 2;
+      }
+      .pair {
+        padding: 17px 0;
+        border-top: 1px solid var(--stroke);
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .pair .meta {
+        grid-column: 1/-1;
+        color: var(--g);
+        font-size: 0.88rem;
+      }
+      .clip {
+        min-width: 0;
+      }
+      .clip b {
+        display: block;
+        font-weight: 550;
+        overflow-wrap: anywhere;
+      }
+      .clip span {
+        display: block;
+        margin: 4px 0;
+        color: var(--muted);
+        font-size: 0.83rem;
+        overflow-wrap: anywhere;
+      }
+      audio {
+        display: block;
+        max-width: 100%;
+        height: 34px;
+        margin-top: 9px;
+      }
+      .links {
+        padding-top: 16px;
+        border-top: 1px solid var(--stroke);
+        font-size: 0.91rem;
+      }
+      #page {
+        margin: 0 12px;
+      }
+      #clear {
+        font-weight: 500;
+      }
+      #scope {
+        width: auto;
+        margin: 0;
+      }
+      @media (max-width: 720px) {
+        main {
+          padding: 18px 14px 40px;
+        }
+        .box {
+          padding: 16px;
+        }
+        .overview,
+        .lists,
+        .pair {
+          grid-template-columns: 1fr;
+        }
+        .big {
+          font-size: 1.8rem;
+        }
+        .overview {
+          gap: 9px;
+        }
+        .overview .box {
+          padding: 13px 16px;
+        }
+        .controls {
+          gap: 10px;
+        }
+        .controls label {
+          flex: 1 1 43%;
+          min-width: 120px;
+        }
+        .filters label {
+          min-width: 125px;
+        }
+        .filters label:last-child {
+          flex-basis: 100%;
+        }
+        .row {
+          align-items: flex-start;
+        }
+        header {
+          gap: 6px;
+        }
+        section {
+          margin-top: 21px;
+        }
+        #scope {
+          width: 100%;
+        }
+        h1 {
+          font-size: 2rem;
+        }
+        th,
+        td {
+          font-size: 0.85rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <svg width="35" height="27" viewBox="0 0 35 27" aria-hidden="true">
+            <path
+              d="M2 11v5m6-10v15m6-19v23m6-16v9m6-13v17m6-11v5"
+              stroke="currentColor"
+              stroke-width="3.3"
+              stroke-linecap="round"
+            /></svg
+          >Voice Studio
+        </div>
+        <div class="tag">Локальный отчёт</div>
+      </header>
+      <section>
+        <h1>Повторы и стоимость озвучки</h1>
+        <p id="edition"></p>
+        <div class="overview">
+          <div class="box">
+            <small>Отдельные речевые дорожки</small>
+            <div class="big" id="streams"></div>
+            <small id="alias"></small>
+          </div>
+          <div class="box">
+            <small>Различные записи с сигналом</small>
+            <div class="big good" id="unique"></div>
+            <small id="exact"></small>
+          </div>
+          <div class="box">
+            <small>Без дубля · проверить по голосу</small>
+            <div class="big" id="check"></div>
+            <small id="project"></small>
+          </div>
+        </div>
+      </section>
+      <section class="box">
+        <div class="row">
+          <h2>Смета Eleven v4</h2>
+          <select id="scope" aria-label="Объём работ">
+            <option value="all">Все речевые банки</option>
+            <option value="police">Полиция открытого мира</option>
+            <option value="air">Только рация</option>
+            <option value="other">Всё, кроме рации</option>
+            <option value="catalog">Основной каталог</option>
+            <option value="heard">Встречено в игре</option>
+          </select>
+        </div>
+        <div class="budget" aria-live="polite">
+          <div class="estimate"><span id="sum"></span> <small>кредитов</small></div>
+          <p id="known"></p>
+        </div>
+        <div class="controls">
+          <label>Цена символа<input type="number" id="rate" min="0.01" max="10" step=".001" /></label>
+          <label
+            >Повторные дубли <output id="retryValue" for="retry">0%</output
+            ><input type="range" id="retry" min="0" max="200" value="0" step="5"
+          /></label>
+          <label
+            >Речь среди записей без текста <output id="shareValue" for="share">100%</output
+            ><input type="range" id="share" min="0" max="100" step="5" value="100"
+          /></label>
+          <button id="clear" type="button">Сбросить</button>
+        </div>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th>Источник</th>
+                <th>Осталось</th>
+                <th>С переводом</th>
+                <th>Доля расходов</th>
+                <th>Кредиты</th>
+              </tr>
+            </thead>
+            <tbody id="estimateRows"></tbody>
+          </table>
+        </div>
+        <p class="dim" id="receipt"></p>
+        <p class="note">
+          Для строк без перевода объём рассчитан по длительности и длине готовых русских текстов. Ползунок
+          доли речи меняет только эту часть сметы. В расчёте нет платы за распознавание, перевод и монтаж.
+        </p>
+        <details>
+          <summary>Главы и методика подсчёта</summary>
+          <p>
+            Главы определены по карте миссий. Она охватывает часть основного каталога. Для радио учтена
+            частота 32 кГц, для остальных групп принята 48 кГц.
+          </p>
+          <div class="scroller">
+            <table>
+              <thead>
+                <tr>
+                  <th>Глава</th>
+                  <th>Записей</th>
+                  <th>Осталось</th>
+                  <th>По переводам</th>
+                  <th>Оценка всего</th>
+                </tr>
+              </thead>
+              <tbody id="chapters"></tbody>
+            </table>
+          </div>
+          <p>
+            Применён средний расход по локальным квитанциям. Из объёма исключены подключённые дубли, скрытые
+            строки и точные копии без конфликта текста или роли. Короткие вздохи и крики внутри речевых банков
+            требуют отдельного отбора.
+          </p>
+        </details>
+      </section>
+      <section class="box" id="dispatch">
+        <h2>Рация · полные фразы и сборка по частям</h2>
+        <p id="radioInfo"></p>
+        <div class="controls">
+          <label
+            >Интонаций на заготовку <output id="tonesValue" for="tones">1</output>
+            <input id="tones" type="range" min="1" max="5" step="1" value="1" />
+          </label>
+          <p>
+            Вся озвучка при сборке рации по частям<br />
+            <strong id="assembled" class="money"></strong> кредитов
+          </p>
+        </div>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th>Сценарий по словарю</th>
+                <th>Заготовок</th>
+                <th>Оценка знаков на русском</th>
+                <th>Кредиты</th>
+              </tr>
+            </thead>
+            <tbody id="radioRows"></tbody>
+          </table>
+        </div>
+        <p class="dim">
+          Здесь расчёт по английским шаблонам и соотношению длин русских и английских фраз обоих голосов. Цена
+          символа и запас на дубли учитываются. Доля речи на словарь не влияет.
+        </p>
+        <p class="note">
+          Сборка по частям пока расчётная. Понадобятся привязка слов к потоку, склонение названий, разные
+          интонации и проверка стыков. Эту экономию мы не вычитали из сметы полных фраз.
+        </p>
+        <p id="roles"></p>
+      </section>
+      <section class="box">
+        <h2>Что совпало</h2>
+        <p id="coverage"></p>
+        <div class="scroller">
+          <table>
+            <thead>
+              <tr>
+                <th>Источник</th>
+                <th>Всего</th>
+                <th>Уникальный звук</th>
+                <th>С русским текстом</th>
+                <th>Разных текстов</th>
+                <th>Со слепком</th>
+                <th>Копий исключено</th>
+              </tr>
+            </thead>
+            <tbody id="inventory"></tbody>
+          </table>
+        </div>
+        <p id="economy"></p>
+        <p id="waves"></p>
+        <p id="controlsNote" class="dim"></p>
+      </section>
+      <section class="box">
+        <div class="row">
+          <h2>Сверка записей</h2>
+          <span id="found" class="dim"></span>
+        </div>
+        <p>
+          Только совпадения звука и пары с подтверждением по текстам и тембру. Одинаковые слова без
+          подтверждения голоса доступны в таблице совпадений.
+        </p>
+        <div class="filters">
+          <label
+            >Основание<select id="reason">
+              <option value="">Все основания</option>
+              <option value="text_voice_review">Текст и голос</option>
+              <option value="exact">Одинаковый звук</option>
+              <option value="metadata_review">Конфликт данных</option>
+              <option value="timing_review">Различаются края</option>
+            </select></label
+          >
+          <label
+            >Источник<select id="filter">
+              <option value="">Все источники</option>
+            </select></label
+          >
+          <label
+            >Звуковая волна<select id="wave">
+              <option value="">Любая</option>
+              <option value="identical">Идентичные отсчёты</option>
+              <option value="close">Очень близкие</option>
+              <option value="different">Есть расхождения</option>
+            </select></label
+          >
+          <label
+            >Подмена<select id="installed">
+              <option value="">Все пары</option>
+              <option value="missing">Без дубля</option>
+              <option value="ready">У второй есть дубль</option>
+            </select></label
+          >
+          <label>Поиск<input id="search" type="search" placeholder="Текст, метка или ID" /></label>
+        </div>
+        <div id="pairs"></div>
+        <div class="row">
+          <button id="prev">Назад</button><span id="page" class="dim"></span><button id="next">Дальше</button>
+        </div>
+      </section>
+      <section class="links">
+        <a href="stats.json">Расчёты JSON</a><a href="matches.tsv">Совпадения TSV</a
+        ><a href="queue.tsv">Очередь игры TSV</a><a href="overlaps.tsv">Общие адреса TSV</a
+        ><a id="parts" href="../police-parts.tsv">Фрагменты рации TSV</a>
+      </section>
+    </main>
+    <script id="snapshot" type="application/json">
+      /*DATA*/
+    </script>
+    <script>
+      'use strict'
+      const $ = (id) => document.getElementById(id)
+      const { data: d, matches } = JSON.parse($('snapshot').textContent)
+      const n = (x) => Math.round(x).toLocaleString('ru-RU')
+      const txt = (id, t) => {
+        $(id).textContent = t
+      }
+      const names = {
+        catalog: 'Основной каталог',
+        center: 'Диспетчер',
+        heli: 'Вертолёт',
+        patrol: 'Патрульные',
+        ped: 'Другие прохожие',
+        player: 'Голоса игрока',
+      }
+      const groups = Object.keys(names)
+      const { speech: s, pricing: b } = d
+      const node = (tag, t, cl) => {
+        const a = document.createElement(tag)
+        if (t != null) a.textContent = t
+        if (cl) a.className = cl
+        return a
+      }
+      function table(id, rows) {
+        const target = $(id)
+        target.replaceChildren()
+        for (const cells of rows) {
+          const tr = node('tr')
+          for (const cell of cells) {
+            const td = node('td')
+            if (cell instanceof Node) td.append(cell)
+            else td.textContent = cell
+            tr.append(td)
+          }
+          target.append(tr)
+        }
+      }
+      txt(
+        'edition',
+        (d.trial ? 'Пробный пакет ' + d.trial : 'Рабочая озвучка') +
+          ' · ' +
+          n(s.active) +
+          ' подключённых дублей в исследованных банках',
+      )
+      txt('streams', n(s.streams))
+      txt('alias', 'Убраны повторные ссылки на одни и те же файлы (' + n(d.aliases) + ')')
+      txt('unique', n(s.full_signal))
+      txt(
+        'exact',
+        'Точных повторов ' + n(s.streams - s.no_signal - s.full_signal) + ' · без сигнала ' + n(s.no_signal),
+      )
+      txt('check', n(s.review_voice))
+      txt('project', 'Слепков в речевых банках ' + n(s.covered_voice))
+      const rate = $('rate'),
+        scope = $('scope'),
+        share = $('share'),
+        retry = $('retry')
+      const radio = ['center', 'heli']
+      const bar = (percent) => {
+        const el = node('div', null, 'bar'),
+          line = node('i')
+        line.style.width = percent + '%'
+        el.append(line)
+        return el
+      }
+      const value = (x) => node('strong', n(x), 'money')
+      function render() {
+        txt('retryValue', retry.value + '%')
+        txt('shareValue', share.value + '%')
+        const price = rate.valueAsNumber
+        const valid = Number.isFinite(price) && price >= 0.01 && price <= 10
+        const coeff = valid && rate.value !== b.rate.toFixed(7) ? price : b.rate
+        rate.setAttribute('aria-invalid', String(!valid))
+        const a = share.valueAsNumber / 100,
+          mult = (coeff / b.rate) * (1 + retry.valueAsNumber / 100)
+        const selected =
+          {
+            air: radio,
+            police: [...radio, 'patrol'],
+            other: groups.filter((g) => !radio.includes(g)),
+            catalog: ['catalog'],
+          }[scope.value] || groups
+        const heard = scope.value === 'heard'
+        const plans = selected
+          .map((g) => {
+            const t = d.groups[g]
+            const known = heard ? t.queue_known_cost : t.cost_known
+            const other = heard ? t.queue_cost - known : t.cost_inferred
+            return {
+              g,
+              count: heard ? t.queue : t.need,
+              ready: heard ? t.queue_known : t.known,
+              base: known * mult,
+              cost: (known + other * a) * mult,
+            }
+          })
+          .sort((x, y) => y.cost - x.cost)
+        const aggregate = d.version && { all: s, heard: s, police: d.police }[scope.value]
+        const known = aggregate
+          ? (heard ? aggregate.queue_known_cost : aggregate.cost_known) * mult
+          : plans.reduce((a, p) => a + p.base, 0)
+        const total = aggregate
+          ? known +
+            (heard ? aggregate.queue_cost - aggregate.queue_known_cost : aggregate.cost_inferred) * a * mult
+          : plans.reduce((a, p) => a + p.cost, 0)
+        txt('sum', n(total))
+        txt('known', n(known) + ' по готовым текстам · ' + n(total - known) + ' по длительности звука')
+        table(
+          'estimateRows',
+          plans.map((p) => [
+            names[p.g],
+            n(p.count),
+            n(p.ready),
+            bar((100 * p.cost) / Math.max(1, total)),
+            value(p.cost),
+          ]),
+        )
+        table(
+          'chapters',
+          Object.entries(d.chapters).map(([k, t]) => [
+            'Глава ' + k,
+            n(t.streams),
+            n(t.need),
+            n(t.cost_known * mult),
+            value((t.cost_known + t.cost_inferred * a) * mult),
+          ]),
+        )
+        if (d.radio_plans) {
+          const variants = $('tones').valueAsNumber
+          txt('tonesValue', String(variants))
+          const rest = groups
+            .filter((g) => !radio.includes(g))
+            .reduce((acc, g) => {
+              const t = d.groups[g]
+              return acc + t.cost_known + t.cost_inferred * a
+            }, 0)
+          txt('assembled', n((rest + d.radio_plans.active_parts.cost * variants) * mult))
+          const kinds = {
+            sentences: 'Полные фразы',
+            active_parts: 'По частям',
+            nested_parts: 'С вложенными частями',
+          }
+          table(
+            'radioRows',
+            Object.entries(kinds).map(([k, name]) => {
+              const t = d.radio_plans[k]
+              const copies = k === 'sentences' ? 1 : variants
+              return [name, n(t.count), n(t.ru * copies), value(t.cost * copies * mult)]
+            }),
+          )
+        }
+      }
+      function reset() {
+        scope.value = 'all'
+        share.value = 100
+        retry.value = 0
+        $('tones').value = 1
+        rate.value = b.rate.toFixed(7)
+        render()
+      }
+      rate.step = 'any'
+      $('tones').addEventListener('input', render)
+      ;[rate, share, retry, scope].forEach((c) => c.addEventListener('input', render))
+      rate.addEventListener('change', () => {
+        if (rate.getAttribute('aria-invalid') === 'true') {
+          rate.value = b.rate.toFixed(7)
+          render()
+        }
+      })
+      $('clear').onclick = reset
+      txt(
+        'receipt',
+        'По ' +
+          n(b.receipts) +
+          ' квитанциям из проекта цена составляет ' +
+          b.rate.toLocaleString('ru-RU', { maximumFractionDigits: 5 }) +
+          ' кредита за символ. Средняя длина пометок эмоций — ' +
+          b.tag.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) +
+          ' символа на запрос.',
+      )
+      if (d.radio_plans) {
+        const r = d.grammar.recordings,
+          rows = d.groups.center.streams + d.groups.heli.streams
+        txt(
+          'radioInfo',
+          'В двух банках ' +
+            n(rows) +
+            ' потоков. После исключения копий и пустых дорожек остаётся ' +
+            n(d.groups.center.full_signal + d.groups.heli.full_signal) +
+            '. Число развёрнутых фраз в словаре отличается от числа записей.',
+        )
+        txt(
+          'roles',
+          'У патрульных ' +
+            n(r.ped.ped_voices) +
+            ' голосовых банков. В ' +
+            n(r.ped_same_context_with_different_ru) +
+            ' из ' +
+            n(r.ped_localized_context_variants) +
+            ' проверенных сочетаний ситуации и варианта различается русский текст.',
+        )
+      } else {
+        $('dispatch').hidden = true
+        $('parts').hidden = true
+      }
+      txt(
+        'coverage',
+        'Проверено ' +
+          n(d.combined.streams + d.aliases) +
+          ' ссылок из двух каталогов. В расчёт речи не вошли ещё ' +
+          n(d.groups.other.streams) +
+          ' записей из остальных банков. Уникальность записей определена по последовательности пакетов, их границам и длине звука.',
+      )
+      txt(
+        'economy',
+        'При исходной цене за один проход точные копии экономят ' +
+          n(s.savings) +
+          ' кредитов. Если после прослушивания подойдут все пары с похожим голосом, можно сэкономить ещё до ' +
+          n(s.review_cost) +
+          ' кредитов.',
+      )
+      table(
+        'inventory',
+        groups.map((g) => {
+          const t = d.groups[g]
+          return [
+            names[g],
+            n(t.streams),
+            n(t.full_signal),
+            n(t.localized),
+            n(t.unique_text),
+            n(t.covered_voice),
+            n(t.reusable),
+          ]
+        }),
+      )
+      const test = d.prints?.evaluation?.test
+      if (s.wave_checked) {
+        txt(
+          'waves',
+          'Волна проверена у ' +
+            n(s.wave_checked) +
+            ' пар без подмены. Совпали все отсчёты у ' +
+            n(s.wave_identical) +
+            ', ещё у ' +
+            n(s.wave_close) +
+            ' звук очень близок после выравнивания. Вместе они дают до ' +
+            n(s.wave_cost) +
+            ' кредитов из потенциальной экономии по голосу.',
+        )
+      }
+      txt(
+        'controlsNote',
+        'Для повторов по голосу требуются совпадающие русские и английские фразы, совместимые роли, близкая длина и косинус WeSpeaker от ' +
+          d.threshold.toLocaleString('ru-RU') +
+          '. Эти пары оставлены в смете до прослушивания.' +
+          (test
+            ? ' Контрольная выборка даёт ' +
+              n(test.tp) +
+              ' совпадений из ' +
+              n(test.tp + test.fn) +
+              ' пар одного исполнителя и ' +
+              n(test.fp) +
+              ' ложных из ' +
+              n(test.fp + test.tn) +
+              ' пар разных исполнителей.'
+            : ''),
+      )
+      const reason = $('reason'),
+        filter = $('filter'),
+        wave = $('wave'),
+        installed = $('installed'),
+        search = $('search')
+      const wavNames = Object.fromEntries(Array.from(wave.options, (o) => [o.value, o.textContent]))
+      for (const k of groups) {
+        const el = node('option', names[k])
+        el.value = k
+        filter.append(el)
+      }
+      const labels = Object.fromEntries(Array.from(reason.options, (o) => [o.value, o.textContent]))
+      const size = 6
+      let offset = 0
+      function clip(item) {
+        const el = node('div', null, 'clip')
+        el.append(node('b', item.ru || 'Нет русского текста'), node('span', item.label || item.id, 'mono'))
+        if (item.label) el.append(node('span', item.id, 'mono'))
+        if (item.installed) el.append(node('small', 'Есть подмена', 'good'))
+        if (item.wav && /^[a-f0-9]{24}$/.test(item.id)) {
+          const a = node('audio')
+          a.controls = true
+          a.preload = 'none'
+          a.src = '../voice-wav/' + item.id + '.wav'
+          a.setAttribute('aria-label', 'Оригинал ' + item.id)
+          a.addEventListener('play', () => {
+            for (const t of document.querySelectorAll('audio')) if (t !== a) t.pause()
+          })
+          el.append(a)
+        }
+        return el
+      }
+      function show() {
+        const q = search.value.trim().toLocaleLowerCase('ru')
+        const hits = matches.filter(
+          (t) =>
+            (!reason.value || t.reason === reason.value) &&
+            (!filter.value || t.group === filter.value) &&
+            (!wave.value || t.wave?.kind === wave.value) &&
+            (!installed.value || (!t.a.installed && (installed.value === 'missing' || t.b.installed))) &&
+            (!q ||
+              [t.a, t.b].some((c) =>
+                [c.id, c.label, c.ru].some((v) => v?.toLocaleLowerCase('ru').includes(q)),
+              )),
+        )
+        const panel = $('pairs')
+        panel.querySelectorAll('audio').forEach((t) => t.pause())
+        panel.replaceChildren()
+        txt('found', 'Пар ' + n(hits.length))
+        if (!hits.length) panel.append(node('p', 'Совпадений по этим условиям нет.'))
+        for (const t of hits.slice(offset, offset + size)) {
+          const el = node('div', null, 'pair')
+          el.append(
+            node(
+              'div',
+              names[t.group] +
+                ' · ' +
+                labels[t.reason] +
+                (t.score ? ' · голос ' + Number(t.score).toLocaleString('ru-RU') : '') +
+                (t.wave
+                  ? ' · ' +
+                    wavNames[t.wave.kind] +
+                    ' · волна ' +
+                    t.wave.score.toLocaleString('ru-RU') +
+                    ' · сдвиг ' +
+                    (t.wave.offset / 48).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) +
+                    ' мс'
+                  : ''),
+              'meta',
+            ),
+            clip(t.a),
+            clip(t.b),
+          )
+          panel.append(el)
+        }
+        txt(
+          'page',
+          hits.length
+            ? n(offset + 1) + '–' + n(Math.min(offset + size, hits.length)) + ' из ' + n(hits.length)
+            : '',
+        )
+        $('prev').disabled = offset === 0
+        $('next').disabled = offset + size >= hits.length
+      }
+      $('prev').onclick = () => {
+        offset = Math.max(0, offset - size)
+        show()
+      }
+      $('next').onclick = () => {
+        offset += size
+        show()
+      }
+      for (const el of [reason, filter, wave, installed, search])
+        el.oninput = () => {
+          offset = 0
+          show()
+        }
+      if (matches.some((t) => t.reason === 'text_voice_review' && !t.a.installed)) {
+        reason.value = 'text_voice_review'
+        installed.value = 'missing'
+      }
+      reset()
+      show()
+    </script>
+  </body>
+</html>

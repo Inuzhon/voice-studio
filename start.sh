@@ -16,6 +16,7 @@ Voice Studio · VODKA и VIctory
   --import-foreign Импорт чужого пака RPF в проект
   --chase         Поиск и расшифровка реплик свободного режима
   --ambient       Карта фоновых реплик audio.rpf
+  --dedup         Совпадения звука, текстов и голосов, расчёт стоимости без синтеза
   --ambient-trace Проверка пакетов Opus для выбранных реплик
   --chase-index   Расширенный индекс журнала пропусков
   --install-chase-index   Подключение индекса с резервной копией
@@ -50,6 +51,12 @@ done
 
 CDPATH='' cd -P -- "$(dirname -- "$0")"
 case "${1-}" in
+    --dedup)
+        shift
+        cargo.exe build --release --locked -p opus-index --bin opus-index
+        cargo.exe build --release --locked -p voice-analysis --example voice_prints
+        cargo.exe build --release --locked -p voice-project --example police_text
+        exec cargo.exe run --release --locked -p voice-project --example dub_groups -- --scan "$@" ;;
     --global|--ensure-global|--ambient|--ambient-trace|--chase-index|--install-chase-index)
         cargo.exe build --release --locked --bin opus-index --target-dir target
         exec ./target/release/opus-index.exe "$@" ;;
