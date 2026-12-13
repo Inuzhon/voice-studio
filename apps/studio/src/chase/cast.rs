@@ -3,7 +3,20 @@ use serde_json::{Value, json};
 use voice_analysis::similarity::{cosine, embedding};
 use voice_providers::eleven;
 
-pub(super) fn profile(cfg: &Config, dir: &Path) -> Result<()> {
+fn street_id(name: &str) -> Result<Option<&str>> {
+    let Some(id) = name.strip_prefix("street-") else {
+        return Ok(None);
+    };
+    ensure!(
+        id.len() == 4 && id.bytes().all(|c| c.is_ascii_digit()),
+        "Нужен номер голоса прохожего"
+    );
+    Ok(Some(id))
+}
+
+pub(super) fn profile(cfg: &Config, dir: &Path, name: &str) -> Result<()> {
+    let street = street_id(name)?.is_some();
+    let (seconds, limit) = if street { (85, 32) } else { (48, 24) };
     ensure!(
         !dir.join("voice.json").exists() && !dir.join("upload.pending").exists(),
         "Голос уже зарегистрирован"
@@ -78,7 +91,7 @@ pub(super) fn profile(cfg: &Config, dir: &Path) -> Result<()> {
         means[medoid]
     );
     for (i, c) in order {
-        if c < 0.50 || montage.len() > 48 * 48000 || rows.len() >= 24 {
+        if c < 0.50 || montage.len() > seconds * 48000 || rows.len() >= limit {
             break;
         }
         let (id, t, _, p) = &list[i];
@@ -91,7 +104,9 @@ pub(super) fn profile(cfg: &Config, dir: &Path) -> Result<()> {
     }
     println!("Выбрано {} фраз · {} мс", rows.len(), montage.len() / 48);
     ensure!(
-        rows.len() >= 7 && montage.len() >= 15 * 48000,
+        rows.len() >= 7
+            && montage.len() >= 15 * 48000
+            && (!street || (rows.len() >= 10 && montage.len() >= 30 * 48000)),
         "Недостаточно однородной речи"
     );
     let wav = dir.join("sample.wav");
@@ -111,7 +126,21 @@ pub(super) fn clone(cfg: &Config, dir: &Path, name: &str) -> Result<()> {
     ensure!(selection["hash"] == blake3::hash(&data).to_hex().as_str());
     let path = dir.join("voice.json");
     ensure!(!path.try_exists()?, "Голос уже сохранён");
-    let title = format!("VIctory Chase {name}");
+    let (title, profile) = if let Some(id) = street_id(name)? {
+        let source = selection["source"].as_str().context("Нет источника")?;
+        let key = source
+            .strip_prefix("0xdba16ef85233fb29/")
+            .context("Не голос прохожего")?;
+        let names = fs::read_to_string(cfg.root.join("chase/banknames/pedmatch.tsv"))?;
+        let prefix = format!("{key}\t{id}_a_");
+        ensure!(
+            names.lines().filter(|s| s.starts_with(&prefix)).count() == 1,
+            "Проверь номер прохожего"
+        );
+        (format!("VODKA Street {id}"), format!("street:{id}"))
+    } else {
+        (format!("VIctory Chase {name}"), format!("chase:{name}"))
+    };
     let voices = eleven::list()?;
     ensure!(
         voices["more"] != true
@@ -133,10 +162,18 @@ pub(super) fn clone(cfg: &Config, dir: &Path, name: &str) -> Result<()> {
     )?;
     v["hash"] = selection["hash"].clone();
     v["source"] = selection["source"].clone();
-    v["profile"] = json!(format!("chase:{name}"));
+    v["profile"] = json!(profile);
     voice_live::atomic(&path, &serde_json::to_vec_pretty(&v)?, false)?;
     fs::rename(dir.join("upload.pending"), dir.join("upload.done"))?;
     eleven::check_receipt(&v)?;
     println!("{title} · готов");
     Ok(())
+}
+
+#[test]
+fn street_jobs_are_distinct_from_police_and_survey_jobs() {
+    assert_eq!(street_id("street-0032").unwrap(), Some("0032"));
+    assert!(street_id("street-01").is_err());
+    assert!(street_id("street-top").is_err());
+    assert!(street_id("copf").unwrap().is_none());
 }

@@ -12,6 +12,7 @@ mod cast;
 pub(crate) mod discovery;
 mod heard;
 mod prepare;
+mod street;
 use opus_index::awc;
 use opus_pure::OpusDecoder;
 use voice_core::audio;
@@ -260,10 +261,12 @@ pub fn run(cfg: Config, args: &[String]) -> Result<()> {
     let dir = root.join("jobs").join(name);
     fs::create_dir_all(&dir)?;
     match &args[1..] {
+        [op, shard, n] if op == "speakers" => street::scan(&cfg, &dir, shard.parse()?, n.parse()?),
         [op] if op == "heard" => heard::collect(&cfg, &dir),
         [op, n] if op == "audit" => audit::check(&cfg, name, n.parse()?),
         [op, jobs @ ..] if op == "prepare" => prepare::plan(&cfg, name, jobs),
-        [op] if op == "profile" => cast::profile(&cfg, &dir),
+        [op] if op == "profile" => cast::profile(&cfg, &dir, name),
+        [op] if op == "center" => street::center(&cfg, &dir),
         [op, flag] if op == "clone" && flag == "--confirmed" => cast::clone(&cfg, &dir, name),
         [op, re, start, step, count] if op == "sample" => subset(
             &root,

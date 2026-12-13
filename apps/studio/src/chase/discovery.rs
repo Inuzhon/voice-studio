@@ -103,16 +103,71 @@ fn to_line(raw: &str) -> Result<Line> {
 fn cache(cfg: &Config) -> PathBuf {
     cfg.root.join("chase/discovered.tsv")
 }
+
+// Only exact bank/container matches get the registered name. A similar
+// embedding from a different bank is not a casting decision.
+#[derive(Default)]
+struct StreetVoices(std::collections::BTreeMap<String, String>);
+
+impl StreetVoices {
+    fn load(root: &Path) -> Self {
+        let mut voices = Self::default();
+        let Ok(dirs) = fs::read_dir(root.join("chase/jobs")) else {
+            return voices;
+        };
+        for dir in dirs.flatten() {
+            let name = dir.file_name();
+            let Some(number) = name.to_str().and_then(|s| s.strip_prefix("street-")) else {
+                continue;
+            };
+            if number.len() != 4 || !number.bytes().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let Some(receipt) = voice_live::bounded(&dir.path().join("voice.json"), 16384)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            else {
+                continue;
+            };
+            let Some(key) = receipt["source"].as_str() else {
+                continue;
+            };
+            if receipt["verification"] == false
+                && receipt["profile"] == format!("street:{number}")
+                && receipt["id"].as_str().is_some_and(|s| !s.is_empty())
+                && key.starts_with("0xdba16ef85233fb29/")
+            {
+                voices
+                    .0
+                    .entry(key.into())
+                    .and_modify(|s| s.clear())
+                    .or_insert_with(|| format!("VODKA Street {number}"));
+            }
+        }
+        voices
+    }
+
+    fn tag(&self, row: &mut Line) {
+        if row.hint == "Прохожий"
+            && let Some(title) = self.0.get(&row.selector).filter(|s| !s.is_empty())
+        {
+            row.hint = format!("Прохожий · {title}");
+            row.search.push_str(&format!(" {}", title.to_lowercase()));
+        }
+    }
+}
 pub(crate) fn restore(cfg: &Config, catalog: &Catalog) -> Result<()> {
     let path = cache(cfg);
     if !path.try_exists()? {
         return Ok(());
     }
+    let voices = StreetVoices::load(&cfg.root);
     for line in BufReader::new(File::open(path)?).lines() {
         let line = line?;
         if !line.is_empty()
-            && let Ok(row) = to_line(&line)
+            && let Ok(mut row) = to_line(&line)
         {
+            voices.tag(&mut row);
             catalog.remember(row)?;
         }
     }
@@ -210,7 +265,9 @@ impl Scanner {
                 writeln!(out, "{}", row.ambient.as_deref().unwrap())?;
             }
             out.flush()?;
-            for row in rows {
+            let voices = StreetVoices::load(&st.config.root);
+            for mut row in rows {
+                voices.tag(&mut row);
                 st.catalog.remember(row)?;
             }
         }
@@ -272,6 +329,26 @@ mod tests {
     use super::*;
     const UNIT: &str = "d6be8de667d79b1383991003\taudio.rpf\t0xdba16ef85233fb29/0x9c424199704104b2\t00006D02\t99200\t12995420160\t66835880\t2281\t0x787f4292";
     const AIR: &str = "4982f1bff26021f348d75217\taudio.rpf\t0x8d69c701181f6777/0x9e5306af84237544\t00117371\t70400\t4315357184\t394002\t134\t0xbade03cb";
+    #[test]
+    fn only_a_registered_civilian_bank_is_named() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let folder = root.path().join("chase/jobs/street-0088");
+        fs::create_dir_all(&folder)?;
+        let mut row = to_line(UNIT)?;
+        let mut receipt = serde_json::json!({"source":row.selector,"verification":true,"id":"example","profile":"street:0088"});
+        fs::write(folder.join("voice.json"), receipt.to_string())?;
+        assert!(StreetVoices::load(root.path()).0.is_empty());
+        receipt["verification"] = false.into();
+        fs::write(folder.join("voice.json"), receipt.to_string())?;
+        let voices = StreetVoices::load(root.path());
+        let patrol = row.hint.clone();
+        voices.tag(&mut row);
+        assert_eq!(row.hint, patrol);
+        row.hint = "Прохожий".into();
+        voices.tag(&mut row);
+        assert!(row.search.contains("vodka street 0088"));
+        Ok(())
+    }
     #[test]
     fn resolves_offsets_and_recovers_queue_without_decoding() -> Result<()> {
         let t = tempfile::tempdir()?;
