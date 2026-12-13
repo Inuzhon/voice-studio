@@ -85,7 +85,12 @@ fn candidates(s: &Session) -> Result<Choices> {
             };
             if file.starts_with(&base) && file.extension().is_some_and(|e| e == "wav" || e == "mp3")
             {
-                add(text(item, "id"), file, text(item, "text"), "Повтор фразы");
+                let provider = if item["provider"] == "Qwen" {
+                    "Qwen"
+                } else {
+                    "Повтор фразы"
+                };
+                add(text(item, "id"), file, text(item, "text"), provider);
             }
         }
     }
@@ -132,8 +137,58 @@ struct Check<'a> {
     line: &'a Line,
 }
 
+// WeSpeaker pools the entire input. Long empty stretches of the Opus clock
+// must not dominate its statistics. Only the encoder gets this shorter copy.
+fn speaker_audio(pcm: &[i16]) -> Vec<i16> {
+    const FRAME: usize = 960;
+    let power = pcm
+        .chunks(FRAME)
+        .map(|p| p.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>() / p.len() as f64)
+        .collect::<Vec<_>>();
+    let cutoff =
+        (power.iter().copied().fold(0., f64::max) * 0.00031623).max(32768f64.powi(2) * 1e-5);
+    let mut out = Vec::with_capacity(pcm.len());
+    let (mut begin, mut end) = (0, 0);
+    for (i, p) in power.iter().enumerate() {
+        if *p < cutoff {
+            continue;
+        }
+        let next = i * FRAME;
+        if next.saturating_sub(end) >= 15 * FRAME {
+            if end > 0 {
+                out.extend_from_slice(&pcm[begin..end + 4 * FRAME]);
+            }
+            begin = next - 4 * FRAME;
+        }
+        end = next + FRAME;
+    }
+    if end == 0 {
+        return Vec::new();
+    }
+    let tail = if pcm.len().saturating_sub(end) >= 15 * FRAME {
+        end + 4 * FRAME
+    } else {
+        pcm.len()
+    };
+    out.extend_from_slice(&pcm[begin..tail]);
+    out
+}
+
+fn voice(root: &Path, path: &Path, pcm: &[i16]) -> Result<Vec<f32>> {
+    similarity::active(pcm)?;
+    let speech = speaker_audio(pcm);
+    if speech.len() == pcm.len() {
+        return Ok(similarity::embedding(root, path)?.0);
+    }
+    let dir = tempfile::tempdir_in(root.join("pause-sync"))?;
+    let sample = dir.path().join("speech.wav");
+    audio::write(&sample, &speech)?;
+    Ok(similarity::embedding(root, &sample)?.0)
+}
+
 impl Check<'_> {
-    fn measure(&self, wav: &Path, expected: &str, rate: f64) -> Result<Value> {
+    fn measure(&self, wav: &Path, take: &Take, rate: f64) -> Result<Value> {
+        let expected = &take.script;
         let pcm = audio::read(wav)?;
         ensure!(pcm.len() == self.original.len() && (1.0..=1.250001).contains(&rate));
         let muted = pauses::silence(self.route, &self.original);
@@ -150,9 +205,9 @@ impl Check<'_> {
         } else {
             delivery::word_match(expected, &heard.text)
         };
-        let voice = || -> Result<f64> {
-            let a = similarity::embedding(self.root, &self.reference)?.0;
-            let b = similarity::embedding(self.root, wav)?.0;
+        let speaker = || -> Result<f64> {
+            let a = voice(self.root, &self.reference, &self.original)?;
+            let b = voice(self.root, wav, &pcm)?;
             Ok(similarity::cosine(&a, &b)?.max(0.))
         };
         let mood = || -> Result<f64> {
@@ -160,7 +215,7 @@ impl Check<'_> {
             let b = emotion::detect(self.st, wav)?;
             Ok(measure::overlap(&a, &b)? / 100.)
         };
-        let vs = voice().ok();
+        let vs = speaker().ok();
         let es = mood().ok();
         let active = similarity::active(&pcm).unwrap_or_default();
         let reference_ms = similarity::active(&self.original).unwrap_or(active);
@@ -175,13 +230,15 @@ impl Check<'_> {
             ("review", "Проверить длительность или громкость речи")
         } else if vs.is_none() || es.is_none() {
             ("review", "Неполная проверка голоса")
+        } else if take.provider == "Qwen" && vs.unwrap_or_default() < 0.25 {
+            ("review", "Проверить сходство голоса")
         } else {
             ("ready", "Текст проверен, речь вне пауз")
         };
         Ok(
             json!({"status":status,"reason":reason,"after":heard.text,"text":expected,
             "speed":rate,"score":rank,"voiceScore":vs.map(percent),"emotionScore":es.map(percent),"wordScore":percent(words),
-            "afterLossMs":0,"hash":blake3::hash(&fs::read(wav)?).to_string()}),
+            "speechWindow":1,"afterLossMs":0,"hash":blake3::hash(&fs::read(wav)?).to_string()}),
         )
     }
 
@@ -251,7 +308,16 @@ impl Check<'_> {
                     && data["voiceScore"].is_number()
                     && data["emotionScore"].is_number()
             {
-                return Ok(data);
+                if hash.is_empty() || data["speechWindow"] == 1 {
+                    return Ok(data);
+                }
+                let file = self.folder.join(format!("{hash}.wav"));
+                ensure!(blake3::hash(&voice_live::bounded(&file, 4 << 20)?).to_string() == hash);
+                let mut value =
+                    self.measure(&file, take, data["speed"].as_f64().context("Нет темпа")?)?;
+                value["provider"] = json!(take.provider);
+                save(&saved, &value)?;
+                return Ok(value);
             }
         }
         let temp = tempfile::tempdir_in(&self.folder)?;
@@ -263,11 +329,7 @@ impl Check<'_> {
             };
             let file = temp.path().join("fitted.wav");
             audio::write(&file, &out)?;
-            let mut item = self.measure(&file, &take.script, speed)?;
-            if take.provider == "Qwen" && item["voiceScore"].as_f64().unwrap_or_default() < 25. {
-                item["status"] = json!("review");
-                item["reason"] = json!("Проверить сходство голоса");
-            }
+            let item = self.measure(&file, take, speed)?;
             if better(&item, &best) {
                 let target = self
                     .folder
@@ -541,6 +603,18 @@ pub(super) fn check(s: &Session, stop: &dyn Fn() -> bool, progress: &dyn Fn(&str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn padding_changes_only_the_encoder_copy() {
+        let mut pcm = vec![0; 960 * 95 + 13];
+        pcm[960 * 25..960 * 40].fill(2000);
+        pcm[960 * 60..960 * 70].fill(-2100);
+        let encoded = speaker_audio(&pcm);
+        assert_eq!(encoded.len(), 960 * (15 + 10 + 16));
+        assert_eq!(encoded.iter().filter(|x| **x != 0).count(), 960 * 25);
+        assert_eq!(pcm.len(), 960 * 95 + 13);
+        assert!(speaker_audio(&[0; 960]).is_empty());
+        assert_eq!(speaker_audio(&[800; 6500]), vec![800; 6500]);
+    }
     #[test]
     fn word_loss_beats_no_speaker_threshold() {
         let clean = json!({"status":"ready","score":53.});
