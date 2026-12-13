@@ -4,8 +4,9 @@ import { useStudio } from '@/app/store'
 import { api, isLocal } from '@/shared/api'
 import { useQuery } from '../shared/useQuery'
 import { useTask } from '../shared/useTask'
-import { defaults, kinds, ms, seconds, selectRows, statuses, type PauseReport } from './report'
+import { defaults, kinds, ms, percent, seconds, selectRows, statuses, type PauseReport } from './report'
 import { Details } from './Details'
+import { Retakes } from './Retakes'
 import './pauses.css'
 
 async function loadReport() {
@@ -17,6 +18,12 @@ async function loadReport() {
 const pageSize = 25
 
 function Results({ data }: { data: PauseReport }) {
+  const retakes = !!data.rows[0]?.retake
+  const providers = useMemo(
+    () =>
+      Array.from(new Set(data.rows.flatMap((r) => (r.retake?.provider ? [r.retake.provider] : [])))),
+    [data.rows],
+  )
   const [filters, setFilters] = useState(defaults)
   const [offset, setOffset] = useState(0)
   const [focus, setFocus] = useState('')
@@ -55,6 +62,7 @@ function Results({ data }: { data: PauseReport }) {
           onChange={(e) => filter({ kind: e.target.value })}
         >
           <option value="">Все источники</option>
+          {retakes && <option value="near">Соседние</option>}
           {Object.entries(kinds).map(([id, title]) => (
             <option key={id} value={id}>
               {title}
@@ -72,26 +80,40 @@ function Results({ data }: { data: PauseReport }) {
               {title}
             </option>
           ))}
-          <option value="missing">Пропуски рядом</option>
+          {!retakes && <option value="missing">Пропуски рядом</option>}
         </select>
-        <select
-          aria-label="Риск потери звука"
-          value={filters.min}
-          onChange={(e) => filter({ min: Number(e.target.value) })}
-        >
-          <option value={0}>Любой риск</option>
-          {[250, 500, 1000].map((n) => (
-            <option key={n} value={n}>
-              От {ms(n)}
-            </option>
-          ))}
-        </select>
+        {retakes ? (
+          <select
+            aria-label="Источник дубля"
+            value={filters.provider}
+            onChange={(e) => filter({ provider: e.target.value })}
+          >
+            <option value="">Все модели</option>
+            {providers.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        ) : (
+          <select
+            aria-label="Риск потери звука"
+            value={filters.min}
+            onChange={(e) => filter({ min: Number(e.target.value) })}
+          >
+            <option value={0}>Любой риск</option>
+            {[250, 500, 1000].map((n) => (
+              <option key={n} value={n}>
+                От {ms(n)}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           aria-label="Порядок реплик"
           value={filters.order}
           onChange={(e) => filter({ order: e.target.value })}
         >
           <option value="story">Сначала сюжет</option>
+          {retakes && <option value="score">Лучшие сверху</option>}
           <option value="risk">Сначала риск</option>
           <option value="duration">Длинные сверху</option>
           <option value="label">По метке</option>
@@ -139,22 +161,38 @@ function Results({ data }: { data: PauseReport }) {
                   onClick={() => choose(row.id)}
                 >
                   <span className="wf-between">
-                    <strong>{row.speaker || kinds[row.kind] || row.kind}</strong>
-                    <b className="warn" title="Звук в паузах оригинала">
-                      {ms(row.lossMs)}
-                    </b>
+                    <strong>
+                      {row.speaker ||
+                        kinds[row.kind] ||
+                        (row.retake?.neighbour ? 'Соседняя реплика' : row.kind)}
+                    </strong>
+                    {row.retake ? (
+                      <b title="Итоговая оценка">{percent(row.retake.score)}</b>
+                    ) : (
+                      <b className="warn" title="Звук в паузах оригинала">
+                        {ms(row.lossMs)}
+                      </b>
+                    )}
                   </span>
                   <span>{row.text || row.before || row.label || row.id}</span>
                   <small>
                     <span data-status={row.status}>{statuses[row.status]}</span> ·{' '}
-                    {seconds(row.durationMs)}
+                    {row.retake
+                      ? row.retake.neighbour
+                        ? 'Соседняя реплика'
+                        : row.retake.provider || 'Нет дубля'
+                      : seconds(row.durationMs)}
                   </small>
                 </button>
               ))}
             </div>
           </section>
           <div className="pause-focus" ref={detail}>
-            <Details key={current.id} row={current} run={data.run} />
+            <Details
+              key={[current.id, current.hash, current.previous].join('/')}
+              row={current}
+              run={data.run}
+            />
             <button
               className="btn pause-back"
               onClick={() => queue.current?.scrollIntoView({ block: 'start' })}
@@ -170,6 +208,7 @@ function Results({ data }: { data: PauseReport }) {
 
 export function Pauses() {
   const { data, error, reload } = useQuery(loadReport)
+  const [retakes, setRetakes] = useState(false)
   const { busy, run } = useTask()
   const owner = useStudio((s) => isLocal && s.info?.team.me.role === 'owner')
   const setDialog = useStudio((s) => s.setDialog)
@@ -217,66 +256,83 @@ export function Pauses() {
   const ready = rows.filter((r) => r.status === 'ready').length
   return (
     <div className="wf-list pause-report">
-      <div className="wf-between">
-        <div className="pause-counts">
-          <div>
-            <small>Проверено</small>
-            <strong>{data?.scanned.toLocaleString('ru-RU') ?? '—'}</strong>
-          </div>
-          <div>
-            <small>Риск обрыва</small>
-            <strong className="warn">{data ? rows.length : '—'}</strong>
-          </div>
-          <div>
-            <small>Готово</small>
-            <strong className="good">{data ? ready : '—'}</strong>
-          </div>
-          <div>
-            <small>На проверку</small>
-            <strong>{data ? rows.length - ready : '—'}</strong>
-          </div>
-        </div>
-        <div className="wf-actions">
-          <button className="btn" onClick={reload} disabled={busy}>
-            <RefreshCw size={14} /> Обновить
-          </button>
-          {owner && (
-            <button className="btn primary" disabled={working} onClick={start}>
-              <SlidersHorizontal size={14} /> {working ? 'В работе…' : 'Синхронизировать и проверить'}
-            </button>
-          )}
-        </div>
+      <div className="wf-actions">
+        <button className="btn" aria-pressed={!retakes} onClick={() => setRetakes(false)}>
+          Проверка пауз
+        </button>
+        <button className="btn" aria-pressed={retakes} onClick={() => setRetakes(true)}>
+          Перезапись
+        </button>
       </div>
-      {working && (
-        <div className="wf-between">
-          <span role="status">
-            {job?.message || 'Проверка в очереди. Результаты обновятся после завершения.'}
-          </span>
-          <button className="btn" onClick={() => setDialog('jobs')}>
-            Открыть очередь
-          </button>
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {failure && <p role="alert">{failure}</p>}
-      {!data && !error && <p role="status">Загружаем отчёт о паузах…</p>}
-      {data && (
+      {retakes && data ? (
+        <Retakes pauses={data} render={(report) => <Results key={report.run} data={report} />} />
+      ) : (
         <>
-          {data.stale && (
-            <p className="warn">Подключённый пакет изменился. Показаны результаты прошлой проверки.</p>
+          <div className="wf-between">
+            <div className="pause-counts">
+              <div>
+                <small>Проверено</small>
+                <strong>{data?.scanned.toLocaleString('ru-RU') ?? '—'}</strong>
+              </div>
+              <div>
+                <small>Риск обрыва</small>
+                <strong className="warn">{data ? rows.length : '—'}</strong>
+              </div>
+              <div>
+                <small>Готово</small>
+                <strong className="good">{data ? ready : '—'}</strong>
+              </div>
+              <div>
+                <small>На проверку</small>
+                <strong>{data ? rows.length - ready : '—'}</strong>
+              </div>
+            </div>
+            <div className="wf-actions">
+              <button className="btn" onClick={reload} disabled={busy}>
+                <RefreshCw size={14} /> Обновить
+              </button>
+              {owner && (
+                <button className="btn primary" disabled={working} onClick={start}>
+                  <SlidersHorizontal size={14} />{' '}
+                  {working ? 'В работе…' : 'Синхронизировать и проверить'}
+                </button>
+              )}
+            </div>
+          </div>
+          {working && (
+            <div className="wf-between">
+              <span role="status">
+                {job?.message || 'Проверка в очереди. Результаты обновятся после завершения.'}
+              </span>
+              <button className="btn" onClick={() => setDialog('jobs')}>
+                Открыть очередь
+              </button>
+            </div>
           )}
-          {!data.run ? (
-            <p className="muted">
-              Студия найдёт речь в паузах оригинала, подберёт монтаж и проверит слова в режиме «Как в
-              игре».
-              {owner
-                ? ' Проверка идёт локально и не меняет озвучку игры.'
-                : ' Запустить проверку может владелец на компьютере студии.'}
-            </p>
-          ) : !rows.length ? (
-            <p>Реплик с риском обрыва не найдено.</p>
-          ) : (
-            <Results key={data.run} data={data} />
+          {error && <p role="alert">{error}</p>}
+          {failure && <p role="alert">{failure}</p>}
+          {!data && !error && <p role="status">Загружаем отчёт о паузах…</p>}
+          {data && (
+            <>
+              {data.stale && (
+                <p className="warn">
+                  Подключённый пакет изменился. Показаны результаты прошлой проверки.
+                </p>
+              )}
+              {!data.run ? (
+                <p className="muted">
+                  Студия найдёт речь в паузах оригинала, подберёт монтаж и проверит слова в режиме «Как
+                  в игре».
+                  {owner
+                    ? ' Проверка идёт локально и не меняет озвучку игры.'
+                    : ' Запустить проверку может владелец на компьютере студии.'}
+                </p>
+              ) : !rows.length ? (
+                <p>Реплик с риском обрыва не найдено.</p>
+              ) : (
+                <Results key={data.run} data={data} />
+              )}
+            </>
           )}
         </>
       )}

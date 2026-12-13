@@ -75,7 +75,7 @@ async function fixture(page: Page) {
         { id: 'b', bank: 'cafe', start: 3500, end: 5200, role: 'jason', tag: 'angry', text: 'Куда?' },
       ],
     }
-    if (op === 'audio' || op === 'sceneAudio' || op === 'pauseAudio') {
+    if (op === 'audio' || op === 'sceneAudio' || op === 'pauseAudio' || op === 'retakeAudio') {
       const wav = Buffer.alloc(96044)
       wav.write('RIFF')
       wav.writeUInt32LE(wav.length - 8, 4)
@@ -89,7 +89,7 @@ async function fixture(page: Page) {
       wav.writeUInt16LE(16, 34)
       wav.write('data', 36)
       wav.writeUInt32LE(wav.length - 44, 40)
-      if (op === 'pauseAudio') {
+      if (op === 'pauseAudio' || op === 'retakeAudio') {
         const after = route.request().postDataJSON().variant.startsWith('after')
         for (let i = 0; i < 48000; i++) {
           if (after && i > 14000 && i < 22900) continue
@@ -415,4 +415,182 @@ test('паузы из игры, запуск по подтверждению и 
   await expect(dialog.getByText('1–1 из 1')).toBeVisible({ timeout: 9000 })
   await expect(start).toBeEnabled()
   expect(submitted).toBe(1)
+})
+
+test('перезапись в подборке, сверка соседей и общий лимит ElevenLabs', async ({ page }, testInfo) => {
+  test.skip(live, 'Только изолированный каталог')
+  const errors: string[] = []
+  const orders: Record<string, unknown>[] = []
+  const listened: string[] = []
+  let spent: number | null = 125
+  await fixture(page)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.route('**/api', async (route) => {
+    const body = route.request().postDataJSON()
+    if (body.op === 'pauses')
+      return route.fulfill({
+        json: { version: 1, run: 'abc', stale: false, scanned: 40, rows: pauseRows },
+      })
+    if (body.op === 'retakes' && body.key !== 'retake-01')
+      return route.fulfill({
+        json: {
+          version: 1,
+          base: '',
+          run: '',
+          sourceBase: 'abc',
+          rows: [],
+          prepared: 'new-digest',
+          newSelection: true,
+          counts: { story: 0, other: 7 },
+          near: false,
+          spent: 0,
+          limit: 25000,
+        },
+      })
+    if (body.op === 'retakes')
+      return route.fulfill({
+        json: {
+          version: 1,
+          key: body.key,
+          base: 'abc',
+          run: 'new',
+          frozen: 'abc',
+          prepared: 'digest',
+          near: true,
+          limit: 25000,
+          spent,
+          rows: pauseRows.slice(1, 9).map((r, i) => ({
+            ...r,
+            hash: 'best' + i,
+            previous: i === 1 ? null : 'previous',
+            neighbour: i === 1,
+            provider: i === 1 ? 'Qwen' : 'ElevenLabs',
+            attempts: 3,
+            variants: [
+              { provider: 'ElevenLabs', score: 85 },
+              { provider: 'Qwen', score: 61, reason: 'Слабое сходство' },
+            ],
+            score: 85 - i,
+            originalText: 'Эй, погоди минутку!',
+            text: 'Погоди!',
+            reason: 'Нет пропусков в паузах',
+          })),
+        },
+      })
+    if (body.op === 'retakeAudio') {
+      listened.push([body.key, body.run, body.id, body.variant, body.hash ?? 'original'].join('/'))
+    }
+    if (body.op === 'retakeRun') {
+      orders.push(body)
+      return route.fulfill({ json: 'retake-test' })
+    }
+    if (body.op === 'jobs' && orders.length)
+      return route.fulfill({
+        json: [
+          {
+            key: 'retake-test',
+            title: 'Перезапись · retake-01 · ElevenLabs',
+            state: 'running',
+            message: 'Выбираем лучшие дубли',
+          },
+        ],
+      })
+    return route.fallback()
+  })
+  await page.goto('/')
+  await page.getByTitle('Анализ').click()
+  await page.getByRole('button', { name: 'Синхронизация пауз' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Синхронизация пауз' })
+  await dialog.getByRole('button', { name: 'Перезапись' }).click()
+  const selected = dialog.getByRole('region', { name: 'Выбор дубля' })
+  const start = dialog.getByRole('button', { name: 'Перезаписать и выбрать' })
+  const audio = dialog.locator('audio')
+  const play = async (name: string) => {
+    await audio.evaluate((el: HTMLAudioElement) => {
+      el.muted = true
+    })
+    await dialog.getByRole('button', { name, exact: true }).click()
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0)
+  }
+  await expect(selected).toContainText('Эй, погоди минутку!')
+  await selected.getByText('Оценки проб · 2').click()
+  await expect(selected.getByText('Слабое сходство')).toBeVisible()
+  await selected.getByText('Оценки проб · 2').click()
+  await expect(dialog.getByText(/Во втором участвуют только реплики/)).toBeVisible()
+  await expect(dialog.getByText(/Перезапись использует сохранённый пакет/)).toBeVisible()
+  await expect(start).toBeDisabled()
+  await play('До · Старый дубль')
+  await play('После · Лучший дубль')
+  expect(listened).toContain('retake-01/new/2/before/previous')
+  expect(listened).toContain('retake-01/new/2/after/best0')
+  await dialog.getByLabel('Тип реплики').selectOption('near')
+  await play('До · Оригинал')
+  expect(listened).toContain('retake-01/new/3/before/original')
+  await dialog.getByLabel('Тип реплики').selectOption('')
+  const key = dialog.getByLabel('Подборка', { exact: true })
+  const provider = dialog.getByRole('combobox', { name: 'Провайдер', exact: true })
+  await dialog.getByRole('button', { name: 'Новая подборка' }).click()
+  await expect(dialog.getByText(/Новая подборка появится после подтверждения/)).toBeVisible()
+  await expect(dialog.getByLabel('Объём перезаписи')).toHaveValue('other')
+  await expect(dialog.getByLabel('Объём перезаписи').locator('option[value="story"]')).toBeDisabled()
+  await provider.selectOption('qwen')
+  page.once('dialog', async (d) => {
+    expect(d.message()).toContain('реплик с русским текстом и ролью — 7')
+    await d.dismiss()
+  })
+  await start.click()
+  expect(orders).toHaveLength(0)
+  await key.fill('../other')
+  await expect(dialog.getByRole('button', { name: 'Открыть', exact: true })).toBeDisabled()
+  await expect(start).toHaveCount(0)
+  await key.fill('retake-01')
+  await dialog.getByRole('button', { name: 'Открыть', exact: true }).click()
+  await provider.selectOption('qwen')
+  await expect(start).toBeEnabled()
+  await provider.selectOption('eleven')
+  const cap = dialog.getByLabel('Общий лимит кредитов')
+  for (const amount of ['125', '25001', '129.1']) {
+    await cap.fill(amount)
+    await expect(start).toBeDisabled()
+  }
+  await cap.fill('200')
+  await expect(dialog.getByText(/Дополнительно можно потратить до 75/)).toBeVisible()
+  await dialog.screenshot({ path: testInfo.outputPath('retakes.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await dialog.screenshot({ path: testInfo.outputPath('retakes-phone.png') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  page.once('dialog', (d) => d.dismiss())
+  await start.click()
+  expect(orders).toHaveLength(0)
+  spent = null
+  await dialog.getByRole('button', { name: 'Обновить' }).click()
+  await expect(dialog.getByText(/Расход не подтверждён/)).toBeVisible()
+  await expect(start).toBeDisabled()
+  await provider.selectOption('qwen')
+  await expect(start).toBeEnabled()
+  spent = 125
+  await dialog.getByRole('button', { name: 'Обновить' }).click()
+  await provider.selectOption('eleven')
+  await cap.fill('200')
+  page.once('dialog', async (d) => {
+    expect(d.message()).toContain('Дополнительно до 75 кредитов')
+    await d.accept()
+  })
+  await start.click()
+  await expect(start).toBeDisabled()
+  await expect(dialog.getByText('Выбираем лучшие дубли')).toBeVisible()
+  expect(orders).toEqual([
+    {
+      op: 'retakeRun',
+      key: 'retake-01',
+      base: 'abc',
+      prepared: 'digest',
+      provider: 'eleven',
+      cap: 200,
+      scope: 'story',
+      confirm: true,
+    },
+  ])
+  expect(errors).toEqual([])
 })

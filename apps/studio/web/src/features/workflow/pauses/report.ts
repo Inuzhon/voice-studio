@@ -24,7 +24,24 @@ export interface PauseRow {
   pauses: { startMs: number; endMs: number }[]
   status: keyof typeof statuses
   reason: string
-  previous: string
+  previous: string | null
+  retake?: {
+    key: string
+    score?: number | null
+    attempts: number
+    provider: string
+    originalText: string
+    neighbour: boolean
+    variants?: {
+      text?: string
+      provider?: string
+      score?: number | null
+      wordScore?: number | null
+      voiceScore?: number | null
+      emotionScore?: number | null
+      reason?: string
+    }[]
+  }
   hash?: string | null
   speed?: number | null
   afterLossMs?: number | null
@@ -52,7 +69,7 @@ export interface PauseReport {
   stale: boolean
 }
 
-export const defaults = { query: '', kind: '', status: '', min: 0, order: 'story' }
+export const defaults = { query: '', kind: '', status: '', min: 0, order: 'story', provider: '' }
 
 const normalize = (text: string) => text.toLowerCase().replaceAll('ё', 'е')
 
@@ -63,12 +80,23 @@ export function selectRows(rows: PauseRow[], filters: typeof defaults) {
     .filter(
       (r) =>
         (!kind || r.kind === kind) &&
+        (!filters.provider || r.retake?.provider === filters.provider) &&
         (!status ||
           (status === 'missing' ? r.neighbours?.some((n) => !n.dubbed) : r.status === status)) &&
         r.lossMs >= min &&
         (!search ||
           normalize(
-            [r.label, r.speaker, r.text, r.id, r.before, r.beforeGame, r.after, r.afterGame].join(' '),
+            [
+              r.label,
+              r.speaker,
+              r.text,
+              r.id,
+              r.before,
+              r.beforeGame,
+              r.after,
+              r.afterGame,
+              r.retake?.originalText,
+            ].join(' '),
           ).includes(search)),
     )
     .sort((a, b) => {
@@ -77,6 +105,7 @@ export function selectRows(rows: PauseRow[], filters: typeof defaults) {
         if (b.kind === 'story') return 1
       }
       if (order === 'label') return a.label.localeCompare(b.label, 'ru', { numeric: true })
+      if (order === 'score') return (b.retake?.score ?? -1) - (a.retake?.score ?? -1)
       if (order === 'duration') return b.durationMs - a.durationMs
       return b.lossMs - a.lossMs
     })

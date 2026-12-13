@@ -10,7 +10,17 @@ type Variant = 'original' | 'before' | 'beforeGame' | 'after' | 'afterGame'
 type Track = 'before' | 'after'
 
 // A keyed player owns the clips for a single row of a single report.
-export function Playback({ run, row }: { run: string; row: PauseRow }) {
+export function Playback({
+  run,
+  row,
+  selection,
+  previous,
+}: {
+  run: string
+  row: Pick<PauseRow, 'id' | 'hash' | 'durationMs' | 'pauses'>
+  selection?: string
+  previous?: string | null
+}) {
   const { id, hash, pauses, durationMs } = row
   const player = useRef<HTMLAudioElement>(null)
   const request = useRef(0)
@@ -26,7 +36,16 @@ export function Playback({ run, row }: { run: string; row: PauseRow }) {
       const clips = cache.current
       const saved = clips.get(variant)
       if (saved) return saved
-      const next = api<Blob>('pauseAudio', { run, id, variant })
+      const source = selection
+        ? api<Blob>('retakeAudio', {
+            key: selection,
+            run,
+            id,
+            variant,
+            hash: variant === 'before' ? (previous ?? null) : hash,
+          })
+        : api<Blob>('pauseAudio', { run, id, variant })
+      const next = source
         .then(decode)
         .then((clip) => {
           if (clips === cache.current && (variant === 'before' || variant === 'after'))
@@ -40,7 +59,7 @@ export function Playback({ run, row }: { run: string; row: PauseRow }) {
       clips.set(variant, next)
       return next
     },
-    [run, id],
+    [run, id, selection, hash, previous],
   )
 
   useEffect(() => {
@@ -96,6 +115,13 @@ export function Playback({ run, row }: { run: string; row: PauseRow }) {
   function lane(track: Track, title: string) {
     const game = track === 'before' ? 'beforeGame' : 'afterGame'
     const clip = tracks[track]
+    const name = !selection
+      ? 'Целиком'
+      : track === 'after'
+        ? 'Лучший дубль'
+        : previous
+          ? 'Старый дубль'
+          : 'Оригинал'
     return (
       <div className="pause-lane" key={track}>
         <strong>{title}</strong>
@@ -110,7 +136,10 @@ export function Playback({ run, row }: { run: string; row: PauseRow }) {
             )
           }
         >
-          <Waveform data={clip?.pcm} samples={Math.round((durationMs * SAMPLE_RATE) / 1000)} />
+          <Waveform
+            data={clip?.pcm}
+            samples={clip?.pcm.length ?? Math.round((durationMs * SAMPLE_RATE) / 1000)}
+          />
           {pauses.map(({ startMs, endMs }) => (
             <i
               key={startMs}
@@ -125,20 +154,22 @@ export function Playback({ run, row }: { run: string; row: PauseRow }) {
         <div className="wf-actions">
           <button
             className="btn"
-            aria-label={title + ' · Целиком'}
+            aria-label={title + ' · ' + name}
             aria-pressed={active === track}
             onClick={() => void play(track)}
           >
-            <Play size={13} /> Целиком
+            <Play size={13} /> {name}
           </button>
-          <button
-            className="btn"
-            aria-label={title + ' · Как в игре'}
-            aria-pressed={active === game}
-            onClick={() => void play(game)}
-          >
-            <Gamepad2 size={15} /> Как в игре
-          </button>
+          {!selection && (
+            <button
+              className="btn"
+              aria-label={title + ' · Как в игре'}
+              aria-pressed={active === game}
+              onClick={() => void play(game)}
+            >
+              <Gamepad2 size={15} /> Как в игре
+            </button>
+          )}
         </div>
       </div>
     )
@@ -149,13 +180,15 @@ export function Playback({ run, row }: { run: string; row: PauseRow }) {
       {lane('before', 'До')}
       {hash && lane('after', 'После')}
       <div className="wf-actions pause-controls">
-        <button
-          className="btn"
-          onClick={() => void play('original')}
-          aria-pressed={active === 'original'}
-        >
-          <Play size={13} /> Оригинал
-        </button>
+        {!selection && (
+          <button
+            className="btn"
+            onClick={() => void play('original')}
+            aria-pressed={active === 'original'}
+          >
+            <Play size={13} /> Оригинал
+          </button>
+        )}
         <audio
           ref={player}
           controls
@@ -168,10 +201,12 @@ export function Playback({ run, row }: { run: string; row: PauseRow }) {
         {pending && <small role="status">Загрузка…</small>}
       </div>
       {error && <p role="alert">{error}</p>}
-      <small>
-        <span className="pause-swatch" /> «Как в игре» заглушает все отмеченные паузы. Игра может
-        пропустить только часть.
-      </small>
+      {!selection && (
+        <small>
+          <span className="pause-swatch" /> «Как в игре» заглушает все отмеченные паузы. Игра может
+          пропустить только часть.
+        </small>
+      )}
       {pauses.length > 0 && (
         <details>
           <summary>

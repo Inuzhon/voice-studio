@@ -3,6 +3,84 @@ import { goToLine, useTask } from '../shared/useTask'
 import { kinds, ms, percent, statuses, type PauseRow } from './report'
 import { Playback } from './Playback'
 
+function RetakeChecks({ row }: { row: PauseRow }) {
+  const selected = row.retake!
+  const measures = [
+    ['Совпадение слов', percent(row.wordScore)],
+    ['Сходство голоса', percent(row.voiceScore)],
+    ['Сходство эмоций', percent(row.emotionScore)],
+    [
+      'Темп',
+      row.speed == null ? '—' : row.speed.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + '×',
+    ],
+    ['Звук в паузах', ms(row.afterLossMs)],
+  ]
+  return (
+    <section className="pause-checks" aria-label="Выбор дубля">
+      <div className="wf-between">
+        <strong>
+          {selected.provider || 'Без выбора'} · Попыток {selected.attempts}
+        </strong>
+        <span>
+          Итог <b>{percent(selected.score)}</b>
+        </span>
+      </div>
+      {row.hash && (
+        <table>
+          <tbody>
+            {measures.map(([title, value]) => (
+              <tr key={title}>
+                <th scope="row">{title}</th>
+                <td>{value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {selected.originalText && selected.originalText !== row.text && (
+        <p>
+          <small>Исходный текст</small> {selected.originalText}
+        </p>
+      )}
+      {row.before && (
+        <p>
+          <small>GigaAM до</small> {row.before}
+        </p>
+      )}
+      {row.after && (
+        <p>
+          <small>GigaAM после</small> {row.after}
+        </p>
+      )}
+      <small>
+        При выборе учитываются результат проверки, совпадение слов, голос, эмоции и темп. Дубль можно
+        послушать до подключения к игре.
+      </small>
+      {selected.variants && selected.variants.length > 1 && (
+        <details>
+          <summary>Оценки проб · {selected.variants.length}</summary>
+          {selected.variants.map((v, index) => (
+            <section key={index} className="wf-card">
+              <div className="wf-between">
+                <strong>
+                  {index + 1} · {v.provider || 'Проба'}
+                </strong>
+                <b>{percent(v.score)}</b>
+              </div>
+              {v.text && <p>{v.text}</p>}
+              <small>
+                Слова {percent(v.wordScore)} · Голос {percent(v.voiceScore)} · Эмоции{' '}
+                {percent(v.emotionScore)}
+              </small>
+              {v.reason && <small>{v.reason}</small>}
+            </section>
+          ))}
+        </details>
+      )}
+    </section>
+  )
+}
+
 function Checks({ row }: { row: PauseRow }) {
   const hasText = row.text?.trim()
   const measures = [
@@ -82,7 +160,9 @@ export function Details({ row, run }: { row: PauseRow; run: string }) {
     <article aria-label="Выбранная реплика" className="pause-detail">
       <div className="wf-between">
         <div>
-          <strong>{row.speaker || kinds[row.kind] || row.kind}</strong>
+          <strong>
+            {row.speaker || kinds[row.kind] || (row.retake?.neighbour ? 'Соседняя реплика' : row.kind)}
+          </strong>
           <small className="mono">{row.label || row.id}</small>
         </div>
         {row.kind !== 'scene' && (
@@ -96,8 +176,8 @@ export function Details({ row, run }: { row: PauseRow; run: string }) {
         <strong data-status={row.status}>{statuses[row.status]}</strong>
         {row.reason && ' · ' + row.reason}
       </p>
-      <Playback run={run} row={row} />
-      <Checks row={row} />
+      <Playback run={run} row={row} selection={row.retake?.key} previous={row.previous} />
+      {row.retake ? <RetakeChecks row={row} /> : <Checks row={row} />}
       {neighbours.length > 0 && (
         <details>
           <summary>

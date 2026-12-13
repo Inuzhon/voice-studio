@@ -24,6 +24,7 @@ const binary = new Set([
   'pilotAudio',
   'compareAudio',
   'pauseAudio',
+  'retakeAudio',
   'elevenPreview',
   'sceneAudio',
 ])

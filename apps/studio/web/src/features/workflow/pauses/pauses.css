@@ -1,6 +1,25 @@
 .pause-report {
   font-variant-numeric: tabular-nums;
 }
+.retake-parameters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  align-items: end;
+  gap: 8px;
+}
+.wf .retake-parameters .btn {
+  min-height: 36px;
+}
+.retake-selection {
+  min-width: 0;
+  max-width: 100%;
+}
+.retake-selection input {
+  flex: 1;
+}
+.wf .retake-selection .mono {
+  min-width: min(120px, 100%);
+}
 .pause-counts {
   display: grid;
   grid-template-columns: repeat(4, auto);
