@@ -235,7 +235,7 @@ pub(super) fn resume(src: &Path, dest: &Path) -> Result<()> {
     );
     Ok(())
 }
-fn take(job: &Trial, folder: &Path) -> Result<u32> {
+pub(super) fn take(job: &Trial, folder: &Path) -> Result<u32> {
     let order = voice_providers::prepare(
         ELEVEN,
         Settings {
@@ -250,7 +250,14 @@ fn take(job: &Trial, folder: &Path) -> Result<u32> {
     let base = folder.join(&job.key);
     let marker = base.with_extension("pending");
     fs::File::create_new(&marker).context("Проверь предыдущую оплату перед повтором")?;
-    let response = order.render(&job.text, true)?;
+    let response = match order.render(&job.text, true) {
+        Err(e) if e.is::<voice_providers::QuotaExceeded>() => {
+            // Only a definitive rejection can release this payment guard.
+            fs::remove_file(&marker)?;
+            return Err(e);
+        }
+        other => other?,
+    };
     fs::write(base.with_extension("mp3"), &response.bytes)?;
     save(
         &base.with_extension("json"),

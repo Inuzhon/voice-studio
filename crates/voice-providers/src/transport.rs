@@ -189,7 +189,7 @@ fn unpack(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
                 bail!("Включи {permission} для ключа ElevenLabs (missing_permissions)")
             }
             Some("invalid_api_key") => bail!("Недействительный ключ ElevenLabs"),
-            Some("quota_exceeded") => bail!("Недостаточно кредитов ElevenLabs"),
+            Some("quota_exceeded") => return Err(super::QuotaExceeded.into()),
             Some(
                 "voice_limit_reached"
                 | "too_many_voices"
@@ -258,6 +258,21 @@ fn no_error_body_or_redirect() {
     assert_eq!(unpack(b"audio200".to_vec()).unwrap(), b"audio");
     assert_eq!(quote("a\"\\\nb"), "\"a\\\"\\\\\\nb\"");
 }
+#[test]
+fn quota_rejection_is_distinct_from_an_ambiguous_request() {
+    let quota = br#"{"detail":{"status":"quota_exceeded"}}401"#;
+    assert!(
+        unpack(quota.to_vec())
+            .unwrap_err()
+            .is::<super::QuotaExceeded>()
+    );
+    assert!(
+        !unpack(b"quota_exceeded503".to_vec())
+            .unwrap_err()
+            .is::<super::QuotaExceeded>()
+    );
+}
+
 #[cfg(test)]
 mod metering_tests {
     use super::*;

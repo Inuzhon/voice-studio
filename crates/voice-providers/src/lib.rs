@@ -9,6 +9,17 @@ mod transport;
 mod vault;
 use transport::Request;
 pub const ELEVEN: &str = "ElevenLabs";
+/// A definitive quota rejection. Connection failures are deliberately not
+/// represented by this type because their billing outcome is unknown.
+#[derive(Debug)]
+pub struct QuotaExceeded;
+impl std::fmt::Display for QuotaExceeded {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Недостаточно кредитов ElevenLabs")
+    }
+}
+impl std::error::Error for QuotaExceeded {}
+
 pub const ROUTER: &str = "OpenRouter";
 const FISH: &str = "Fish Audio";
 const YA: &str = "Yandex SpeechKit";
