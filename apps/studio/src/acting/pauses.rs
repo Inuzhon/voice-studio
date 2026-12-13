@@ -14,7 +14,7 @@ fn rms(s: &[i16]) -> f64 {
     (s.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / s.len().max(1) as f64).sqrt()
 }
 
-fn windows(route: &Route, original: &[i16]) -> Vec<Span> {
+pub(super) fn windows(route: &Route, original: &[i16]) -> Vec<Span> {
     let mut pos = 0usize;
     let mut start = 0;
     let mut out = vec![];
@@ -56,7 +56,7 @@ fn trim(pcm: &[i16], a: usize, b: usize) -> Span {
 
 // A long generated breath can use up both speech windows. Shorten only
 // quiet interiors, keeping 40 ms on both sides and remapping word times.
-fn compact(input: &[i16], words: &mut [asr::Word]) -> Vec<i16> {
+pub(super) fn compact(input: &[i16], words: &mut [asr::Word]) -> Vec<i16> {
     let mut pcm = Vec::with_capacity(input.len());
     let mut cuts = vec![];
     let mut at = 0;
@@ -92,7 +92,12 @@ fn compact(input: &[i16], words: &mut [asr::Word]) -> Vec<i16> {
     pcm
 }
 
-fn plan(pcm: &[i16], words: &[asr::Word], slots: &[Span], max: f64) -> Option<Vec<(Span, Span)>> {
+pub(super) fn plan(
+    pcm: &[i16],
+    words: &[asr::Word],
+    slots: &[Span],
+    max: f64,
+) -> Option<Vec<(Span, Span)>> {
     let mut cuts = vec![0];
     for pair in words.windows(2) {
         let middle = ((pair[0].end + pair[1].start) * 24000.) as usize;
@@ -144,7 +149,7 @@ fn plan(pcm: &[i16], words: &[asr::Word], slots: &[Span], max: f64) -> Option<Ve
     cost.is_finite().then_some(path)
 }
 
-fn render(
+pub(super) fn render(
     dir: &Path,
     pcm: &[i16],
     plan: Vec<(Span, Span)>,

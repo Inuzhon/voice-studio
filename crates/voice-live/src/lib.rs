@@ -225,7 +225,8 @@ pub fn index(st: &impl Host, id: &str) -> Result<Route> {
     Ok(route)
 }
 
-fn build_index(id: &str) -> Result<()> {
+pub fn build_index(id: &str) -> Result<()> {
+    ensure!(hex(id, 24));
     let cli = std::env::current_exe()?.with_file_name("opus-index.exe");
     ensure!(
         cli.is_file(),

@@ -15,12 +15,15 @@ use std::{
 };
 use voice_analysis::emotion::top;
 mod batch;
+mod checked;
+mod drafts;
 mod measure;
 mod pauses;
 pub(crate) mod police;
 mod police_pack;
 mod report;
 mod story;
+mod wave;
 use batch::{plan, render};
 use police_pack::Scope::{Police, Story};
 
@@ -151,6 +154,11 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     {
         return measure::run(st, &dir, shard.parse()?, total.parse()?);
     }
+    if let [cmd] = &args[1..]
+        && cmd == "check-dubs"
+    {
+        return checked::check(st, &dir);
+    }
     let lock = fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -158,6 +166,18 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
+        [cmd, chapter] if cmd == "draft-queue" => drafts::queue(st, &dir, chapter.parse()?),
+        [cmd] if cmd == "draft-list" => drafts::run(st, &dir, 0, false),
+        [cmd, n] if cmd == "draft-prepare" => drafts::run(st, &dir, n.parse()?, false),
+        [cmd, n, flag] if cmd == "draft-run" && flag == "--start" => {
+            drafts::run(st, &dir, n.parse()?, true)
+        }
+        [cmd] if cmd == "install-dubs" => checked::install(st, &dir, false),
+        [cmd, flag] if cmd == "install-dubs" && flag == "--activate" => {
+            checked::install(st, &dir, true)
+        }
+        [cmd] if cmd == "inventory" => wave::inventory(st, &dir),
+        [cmd, prefix] if cmd == "story-splice" => wave::splice(st, &dir, prefix),
         [cmd, prefix] if cmd == "story-pauses" => pauses::run(st, &dir, prefix),
         [cmd, prefix] if cmd == "timing-publish" => pauses::publish(st, &dir, prefix, false),
         [cmd, prefix, flag] if cmd == "timing-publish" && flag == "--activate" => {

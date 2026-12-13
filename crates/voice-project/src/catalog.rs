@@ -249,8 +249,9 @@ pub struct Draft {
 }
 impl Draft {
     pub fn new(line: &Line) -> Self {
-        let text = regex::Regex::new(r"~[^~]*~")
-            .unwrap()
+        static TAGS: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"~[^~]*~").unwrap());
+        let text = TAGS
             .replace_all(&line.ru, " ")
             .split_whitespace()
             .collect::<Vec<_>>()

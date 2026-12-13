@@ -317,6 +317,38 @@ pub(super) fn run_batch(
     let voices = account["voices"].as_array().context("Нет голосов")?;
     let mut checked = HashSet::new();
     for job in pending.iter().take(n) {
+        if !premade && job.mode == "street" {
+            let row = st.catalog.get(&job.id)?;
+            let number = job
+                .role
+                .strip_prefix("street-")
+                .context("Номер прохожего")?;
+            let receipt = read(
+                &st.config
+                    .root
+                    .join("chase/jobs")
+                    .join(&job.role)
+                    .join("voice.json"),
+            )?;
+            ensure!(
+                number.len() == 4
+                    && number.bytes().all(|c| c.is_ascii_digit())
+                    && job.profile == format!("street:{number}")
+                    && row.status == "single"
+                    && row.ambient.is_some()
+                    && receipt["source"] == row.selector
+                    && receipt["id"] == job.voice
+                    && receipt["profile"] == job.profile
+                    && voices
+                        .iter()
+                        .any(|v| v["category"] == "cloned" && v["id"] == job.voice),
+                "Проверь привязку прохожего"
+            );
+            if checked.insert(&job.voice) {
+                eleven::check_receipt(&receipt)?;
+            }
+            continue;
+        }
         if !premade && job.mode == "story" && job.profile.starts_with("stock:") {
             ensure!(
                 story::allowed(st.catalog.get(&job.id)?, job)
