@@ -25,7 +25,7 @@ mod tests;
 fn data(path: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&bounded(path, TABLE_BYTES)?)?)
 }
-fn put(path: &Path, b: &[u8]) -> Result<()> {
+pub(super) fn put(path: &Path, b: &[u8]) -> Result<()> {
     if path.try_exists()? {
         ensure!(
             bounded(path, b.len() as u64)? == b,
@@ -240,7 +240,7 @@ pub(super) fn build(st: &Studio, dir: &Path, second: &str, scope: Scope) -> Resu
     );
     Ok(())
 }
-fn live_path(st: &Studio) -> Result<std::path::PathBuf> {
+pub(super) fn live_path(st: &Studio) -> Result<std::path::PathBuf> {
     let live = st.config.root.join("live");
     let base = st.config.root.canonicalize()?;
     for d in [&live, &live.join("takes")] {
@@ -292,7 +292,7 @@ pub(super) fn publish(st: &Studio, dir: &Path, mode: &str, scope: Scope) -> Resu
     let mut changed = 0;
     let mut audio = Vec::new();
     let mut size = 0;
-    for item in delta.entries {
+    for mut item in delta.entries {
         let id = &item.id;
         let row = st.catalog.get(id)?;
         if scope == Scope::Police {
@@ -303,15 +303,22 @@ pub(super) fn publish(st: &Studio, dir: &Path, mode: &str, scope: Scope) -> Resu
                 "Проверь сюжетный дубль"
             );
         }
-        let hash = item.take.as_ref().context("Нет дубля")?;
         let mut expected = index(st, id)?;
         expected.take = item.take.clone();
         ensure!(json!(expected) == json!(item), "Изменён маршрут");
+        if scope == Scope::Story {
+            item.story_resume(true);
+        }
+        let id = &item.id;
+        let hash = item.take.as_ref().context("Нет дубля")?;
         let bytes = wav(&pack.join(format!("takes/{hash}.wav")), item.samples)?;
         ensure!(blake3::hash(&bytes).to_string() == *hash);
         let dest = live.join(format!("takes/{hash}.wav"));
         let before = map.get(id);
-        ensure!(!before.is_some_and(|b| b.scene), "Пересечение со сценой");
+        ensure!(
+            !before.is_some_and(|b| b.scene_track()),
+            "Пересечение со сценой"
+        );
         if let Some(v) = before.and_then(|r| r.take.as_ref()) {
             ensure!(
                 v == hash

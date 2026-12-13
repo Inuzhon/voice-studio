@@ -131,7 +131,7 @@ fn load(st: &impl Host) -> Result<Library> {
         let Some(hash) = route.take.as_deref() else {
             continue;
         };
-        if route.scene {
+        if route.scene_track() {
             scenes.insert(route.id.as_str(), hash);
             continue;
         }

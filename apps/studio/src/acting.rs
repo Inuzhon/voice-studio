@@ -16,6 +16,7 @@ use std::{
 use voice_analysis::emotion::top;
 mod batch;
 mod measure;
+mod pauses;
 pub(crate) mod police;
 mod police_pack;
 mod report;
@@ -157,6 +158,14 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
     match &args[1..] {
+        [cmd, prefix] if cmd == "story-pauses" => pauses::run(st, &dir, prefix),
+        [cmd, prefix] if cmd == "timing-publish" => pauses::publish(st, &dir, prefix, false),
+        [cmd, prefix, flag] if cmd == "timing-publish" && flag == "--activate" => {
+            pauses::publish(st, &dir, prefix, true)
+        }
+        [cmd, flag] if cmd == "timing-rollback" && flag == "--activate" => {
+            police_pack::rollback(st, &dir.join("timing"))
+        }
         [cmd] if cmd == "story-plan" => story::plan(st, &dir),
         [cmd] if cmd == "story-build" => police_pack::build(st, &dir, "", Story),
         [cmd] if cmd == "story-verify" => police_pack::publish(st, &dir, "verify", Story),

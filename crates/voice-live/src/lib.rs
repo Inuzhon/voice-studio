@@ -70,6 +70,10 @@ pub struct Packet {
 pub struct Route {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scene: bool,
+    // VODKA calls seekable streams "scene". A spoken line still belongs
+    // to the normal editor even when the decoder can resume mid-stream.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub standalone: bool,
     pub id: String,
     pub samples: u32,
     pub skip: u32,
@@ -120,6 +124,14 @@ pub fn atomic(path: &Path, data: &[u8], replace: bool) -> Result<()> {
 }
 
 impl Route {
+    pub fn story_resume(&mut self, enable: bool) {
+        self.standalone = enable;
+        self.scene = enable;
+    }
+
+    pub fn scene_track(&self) -> bool {
+        self.scene && !self.standalone
+    }
     pub fn check(&self) -> Result<()> {
         ensure!(
             hex(&self.id, 24) && self.take.as_ref().is_none_or(|t| hex(t, 64)),
@@ -132,6 +144,10 @@ impl Route {
         ensure!(
             (1..=12000).contains(&self.packets.len()),
             "Неверное количество пакетов Opus"
+        );
+        ensure!(
+            !self.standalone || (self.scene && self.take.is_some()),
+            "Нет сюжетной подмены"
         );
         let mut frames = 0u32;
         for packet in &self.packets {
@@ -371,9 +387,15 @@ fn change(st: &impl Host, v: &Value, dir: &Path) -> Result<()> {
             let bytes = wav(&st.take_path(id, take, false)?, route.samples)?;
             let hash = blake3::hash(&bytes).to_string();
             route.take = Some(hash.clone());
+            if st.catalog().get(id)?.story.is_some() {
+                route.story_resume(true);
+            }
             new_audio = Some((id, take, hash, bytes));
         } else if action == "remove" {
             route.take = None;
+            if route.standalone {
+                route.story_resume(false);
+            }
         }
     }
     let next = Table {

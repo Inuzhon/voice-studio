@@ -498,6 +498,7 @@ pub(super) fn mix(st: &Studio, root: &Path, cues: &[Cue], mode: &str) -> Result<
                 let id = blake3::hash(label.as_bytes()).to_string()[..24].to_owned();
                 let mut r = Route {
                     scene: true,
+                    standalone: false,
                     id: id.clone(),
                     samples: (b - a) as u32,
                     skip: if first == 0 { index.skip } else { 0 },

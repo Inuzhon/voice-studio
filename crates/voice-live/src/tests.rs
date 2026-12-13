@@ -1,5 +1,25 @@
 use super::*;
 
+#[test]
+fn resumable_line_round_trips_as_editable_speech() -> Result<()> {
+    let mut r: Route = serde_json::from_value(route(&"1".repeat(24)))?;
+    r.take = Some("d".repeat(64));
+    r.story_resume(true);
+    let meta = json!(r);
+    assert_eq!(meta["scene"], true);
+    let mut loaded: Route = serde_json::from_value(meta)?;
+    loaded.check()?;
+    assert!(!loaded.scene_track());
+    loaded.take = None;
+    assert!(loaded.check().is_err());
+    loaded.story_resume(false);
+    loaded.check()?;
+    assert!(json!(loaded).get("scene").is_none());
+    loaded.scene = true;
+    assert!(loaded.scene_track());
+    Ok(())
+}
+
 fn write_wav(path: &Path, rate: u32, n: usize) -> Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let mut f = hound::WavWriter::create(
