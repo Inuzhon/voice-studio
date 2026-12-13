@@ -3,6 +3,7 @@ mod journal;
 pub use journal::{discovery_batch, discovery_state, unresolved_misses};
 pub mod library;
 pub mod relay;
+pub mod stream;
 #[cfg(test)]
 mod tests;
 use anyhow::{Context, Result, bail, ensure};
