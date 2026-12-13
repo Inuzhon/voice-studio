@@ -77,6 +77,17 @@ fn worker_at(dir: &Path, single: bool, exe: Option<&Path>) -> std::path::PathBuf
 pub fn generator(root: &Path, single: bool) -> Result<Command> {
     command(root, single, false)
 }
+pub fn draft_worker(root: &Path, dir: &Path) -> Result<Command> {
+    let readiness = status(root, Variant::LargeCuda);
+    ensure!(readiness.starts_with("OK"), "{readiness}");
+    let mut cmd = command(root, true, true)?;
+    cmd.arg("--draft-17-cuda")
+        .arg(dir)
+        .env("CUDA_VISIBLE_DEVICES", "0")
+        .env("OMP_NUM_THREADS", "4")
+        .env("MKL_NUM_THREADS", "4");
+    Ok(cmd)
+}
 fn command(root: &Path, single: bool, cuda: bool) -> Result<Command> {
     let dir = root.join("qwen");
     let venv = dir.join("runtime");

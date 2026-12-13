@@ -420,14 +420,77 @@ fn single(root: &Path, reference: &Path, dest: &Path, seed: u32, variant: Varian
     Ok(())
 }
 
+// An isolated directory is shared with the studio. The worker can only write
+// numbered files there, and loads the model once per bounded batch.
+fn queued(input: impl Read) -> Result<Vec<(Row, u32)>> {
+    let mut text = String::new();
+    input.take(65537).read_to_string(&mut text)?;
+    ensure!(!text.is_empty() && text.len() <= 65536 && text.lines().count() <= 16);
+    text.lines()
+        .map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let seed = fields.next().context("Нет seed")?.parse()?;
+            let wav = PathBuf::from(fields.next().context("Нет образца")?);
+            ensure!(wav.is_absolute());
+            let text = single_text(fields.next().context("Нет текста")?.as_bytes())?;
+            Ok((
+                Row {
+                    id: String::new(),
+                    actor: String::new(),
+                    text,
+                    wav,
+                },
+                seed,
+            ))
+        })
+        .collect()
+}
+
+fn drafts(root: &Path, dir: &Path, variant: Variant) -> Result<()> {
+    let rows = queued(std::io::stdin().lock())?;
+    ensure!(dir.is_absolute() && fs::read_dir(dir)?.next().is_none());
+    for (r, _) in &rows {
+        check_reference(&r.wav)?;
+    }
+    let _lock = single_lock(root)?;
+    ensure!(fs2::available_space(dir)? > 500_000_000);
+    memory(18)?;
+    Python::attach(|py| -> Result<()> {
+        let mut engine =
+            guarded(|| Engine::load(py, root, variant)).inspect_err(|e| e.print(py))?;
+        for (i, (row, seed)) in rows.iter().enumerate() {
+            memory(2)?;
+            let temp = tempfile::tempdir_in(dir)?;
+            guarded(|| engine.generate(&[row], &[row], *seed, false, temp.path()))
+                .inspect_err(|e| e.print(py))?;
+            publish(&temp.path().join("0.wav"), &dir.join(format!("{i}.wav")))?;
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn draft_bounds() {
+    for s in ["", "1\tfile.wav\ttext", "1\t", "bad"] {
+        assert!(queued(s.as_bytes()).is_err());
+    }
+    let path = std::env::current_dir().unwrap().join("sample.wav");
+    let row = format!("52\t{}\tРеплика.\n", path.display());
+    assert_eq!(queued(row.repeat(16).as_bytes()).unwrap().len(), 16);
+    assert!(queued(row.repeat(17).as_bytes()).is_err());
+}
+
 fn main() -> Result<()> {
     let a: Vec<_> = std::env::args().skip(1).collect();
-    let single_mode = a.get(1).and_then(|s| Variant::single(s));
+    let queue = a.get(1).is_some_and(|s| s == "--draft-17-cuda");
+    let single_mode = a
+        .get(1)
+        .and_then(|s| Variant::single(if queue { "--single-17-cuda" } else { s }));
     let is_single = single_mode.is_some();
     let variant = single_mode.unwrap_or_default();
     ensure!(
         !a.is_empty()
-            && ((is_single && a.len() == 5)
+            && ((is_single && a.len() == if queue { 3 } else { 5 })
                 || a[1..]
                     .iter()
                     .all(|s| ["--dry-run", "--first", "--fixed"].contains(&s.as_str()))),
@@ -461,6 +524,9 @@ fn main() -> Result<()> {
             && std::env::var("HF_HUB_OFFLINE").as_deref() == Ok("1"),
         "Check CUDA_VISIBLE_DEVICES and HF_HUB_OFFLINE"
     );
+    if queue {
+        return drafts(&root, Path::new(&a[2]), variant);
+    }
     if is_single {
         let seed = a[4]
             .parse::<u32>()
