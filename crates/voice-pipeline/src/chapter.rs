@@ -1,10 +1,10 @@
-use crate::{Cast, CastRequest};
+use crate::{Cast, CastRequest, Outcome};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use voice_core::audio::Settings;
 use voice_project::{
-    catalog::{Catalog, Draft, Project},
+    catalog::{Catalog, Draft, Entry, Project},
     team::revision,
 };
 
@@ -17,6 +17,9 @@ pub struct ChapterRequest {
     pub emotion: bool,
     pub actor: String,
     pub reference: String,
+    /// Permit a verified series winner to replace an imported selection.
+    #[serde(default, alias = "replaceImported")]
+    pub replace_imported: bool,
     pub casting: CastRequest,
     pub settings: Settings,
 }
@@ -26,6 +29,7 @@ pub struct PlannedLine {
     pub wave: String,
     pub actor: String,
     pub draft: Draft,
+    pub replace: Option<String>,
 }
 
 pub struct ChapterPlan {
@@ -78,7 +82,12 @@ impl ChapterPlan {
                 continue;
             }
             let entry = project.get(&row.id);
-            if entry.is_some_and(|e| !e.takes.is_empty() || e.selected.is_some()) {
+            let replace = entry
+                .and_then(Entry::replaceable_import)
+                .filter(|_| request.replace_imported);
+            if entry.is_some_and(|e| {
+                e.hidden || (replace.is_none() && (!e.takes.is_empty() || e.selected.is_some()))
+            }) {
                 continue;
             }
             let draft = entry
@@ -96,10 +105,12 @@ impl ChapterPlan {
             draft.check()?;
             hash.update(row.id.as_bytes());
             hash.update(revision(&draft).as_bytes());
+            hash.update(&serde_json::to_vec(&replace)?);
             lines.push(PlannedLine {
                 id: row.id.clone(),
                 wave: row.wave.clone(),
                 actor: actor.to_owned(),
+                replace: replace.map(str::to_owned),
                 draft,
             });
             if lines.len() == request.limit {
@@ -123,13 +134,53 @@ impl ChapterPlan {
     }
 
     pub fn current(&self, line: &PlannedLine, project: &Project) -> bool {
-        project.get(&line.id).is_none_or(|e| {
-            e.takes.is_empty()
-                && e.selected.is_none()
-                && revision(&e.draft) == revision(&line.draft)
-        })
+        let Some(e) = project.get(&line.id) else {
+            return line.replace.is_none();
+        };
+        !e.hidden
+            && revision(&e.draft) == revision(&line.draft)
+            && match &line.replace {
+                Some(id) => {
+                    self.request.replace_imported && e.replaceable_import() == Some(id.as_str())
+                }
+                None => e.takes.is_empty() && e.selected.is_none(),
+            }
     }
 
+    /// The renderer stores every attempt. Only the validated winner may displace
+    /// the exact imported take from this plan, and only if nobody intervened.
+    pub fn select_winner(
+        &self,
+        line: &PlannedLine,
+        entry: &mut Entry,
+        key: &str,
+        outcome: &Outcome,
+    ) -> bool {
+        let Some(previous) = &line.replace else {
+            return false;
+        };
+        if !self.request.replace_imported
+            || outcome.review
+            || entry.hidden
+            || revision(&entry.draft) != revision(&line.draft)
+            || entry.selected.as_ref() != Some(previous)
+            || !entry
+                .takes
+                .iter()
+                .any(|t| t.id == *previous && t.imported.is_some())
+            || entry
+                .takes
+                .iter()
+                .any(|t| t.imported.is_none() && t.series.as_deref() != Some(key))
+            || !entry.takes.iter().any(|t| {
+                t.id == outcome.winner && t.imported.is_none() && t.series.as_deref() == Some(key)
+            })
+        {
+            return false;
+        }
+        entry.selected = Some(outcome.winner.clone());
+        true
+    }
     pub fn cast(&self, line: &PlannedLine, mood: Option<(&str, f64)>) -> Cast {
         let mut draft = line.draft.clone();
         if self.request.emotion

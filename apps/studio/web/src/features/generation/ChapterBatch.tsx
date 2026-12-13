@@ -27,6 +27,7 @@ export function ChapterBatch({ casting, ...actions }: Props) {
   const [actor, setActor] = useState('')
   const [inferred, setInferred] = useState(false)
   const [emotion, setEmotion] = useState(false)
+  const [replaceImported, setReplaceImported] = useState(false)
   const [useVoice, setUseVoice] = useState(false)
   const profile = profiles.find((p) => 'profile:' + p.id === reference)
   const voice = profile ? profileTitle(profile) : samples.find((s) => s.id === reference)?.name
@@ -34,7 +35,15 @@ export function ChapterBatch({ casting, ...actions }: Props) {
     rows.map(({ row, draft }) => draft?.actor?.trim() || row.hint.trim()).filter(Boolean),
   )
   const request = chapterRequest(
-    { chapter, limit, actor, inferred, emotion, reference: useVoice ? reference : 'original' },
+    {
+      chapter,
+      limit,
+      actor,
+      inferred,
+      emotion,
+      replaceImported,
+      reference: useVoice ? reference : 'original',
+    },
     casting,
     settings,
   )
@@ -42,7 +51,8 @@ export function ChapterBatch({ casting, ...actions }: Props) {
     <>
       <section className="gen-card">
         <small>
-          В порядке сюжета по всей главе. Реплики с дублями и опубликованные записи пропускаются.
+          В порядке сюжета по всей главе. Студия пропускает опубликованные реплики и строки со своими
+          дублями.
         </small>
         <div className="gen-grid">
           <label>
@@ -96,6 +106,20 @@ export function ChapterBatch({ casting, ...actions }: Props) {
           <input type="checkbox" checked={inferred} onChange={(e) => setInferred(e.target.checked)} />
           Включить примерные привязки к главе
         </label>
+        <label className="gen-check">
+          <input
+            type="checkbox"
+            checked={replaceImported}
+            onChange={(e) => setReplaceImported(e.target.checked)}
+          />
+          Перегенерировать импортированную озвучку
+        </label>
+        {replaceImported && (
+          <small>
+            В серию также попадут строки с выбранным импортом. Его заменит только лучший дубль,
+            прошедший проверку. Остальные пробы сохранятся для прослушивания.
+          </small>
+        )}
         {casting.engines.includes('ZONOS3-Mini') && (
           <label className="gen-check">
             <input type="checkbox" checked={emotion} onChange={(e) => setEmotion(e.target.checked)} />

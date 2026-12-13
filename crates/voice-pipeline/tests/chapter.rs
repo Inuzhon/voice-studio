@@ -64,6 +64,90 @@ fn plan_follows_story_and_skips_changed_lines() -> Result<()> {
 }
 
 #[test]
+fn imported_takes_can_be_replaced_on_request() -> Result<()> {
+    let catalog = fixture()?;
+    let plan = ChapterPlan::build(request(), &catalog, &Project::new(), |_| false)?;
+    let id = plan.lines[0].id.clone();
+    let take: voice_project::catalog::Take = serde_json::from_value(json!({
+        "id": "a".repeat(32),
+        "source": "Импорт · чужой пак",
+        "draft": {},
+        "metrics": {"samples": 48000, "peak": -1.0, "rms": -20.0, "lead_ms": 0, "tail_ms": 0},
+        "created": 1,
+        "raw_ms": 1000,
+        "ratio": 1.0,
+        "gain": 0.0,
+        "offset": 0,
+        "reference": "",
+        "imported": {
+            "pack": "чужой пак",
+            "archive": "audio.rpf",
+            "selector": "0x0000000000000001/0x0000000000000002",
+            "stream": "00000001",
+            "at": 1
+        }
+    }))?;
+    let mut project = Project::new();
+    let entry = project.entry(id.clone()).or_default();
+    entry.draft.text = "Текст".into();
+    entry.takes.push(take);
+    entry.selected = Some("a".repeat(32));
+    assert!(
+        ChapterPlan::build(request(), &catalog, &project, |_| false)?
+            .lines
+            .iter()
+            .all(|line| line.id != id)
+    );
+    let mut req = request();
+    req.replace_imported = true;
+    let replaced = ChapterPlan::build(req, &catalog, &project, |_| false)?;
+    assert_eq!(
+        replaced.lines.iter().filter(|line| line.id == id).count(),
+        1
+    );
+    let line = replaced.lines.iter().find(|line| line.id == id).unwrap();
+    assert!(replaced.current(line, &project));
+    project.get_mut(&id).unwrap().hidden = true;
+    assert!(!replaced.current(line, &project));
+    project.get_mut(&id).unwrap().hidden = false;
+    let mut second = project[&id].takes[0].clone();
+    second.id = "b".repeat(32);
+    let entry = project.get_mut(&id).unwrap();
+    entry.takes.push(second.clone());
+    entry.selected = Some(second.id.clone());
+    let mut req = request();
+    req.replace_imported = true;
+    let updated = ChapterPlan::build(req, &catalog, &project, |_| false)?;
+    assert_ne!(updated.digest, replaced.digest);
+    assert!(!replaced.current(line, &project));
+    let entry = project.get_mut(&id).unwrap();
+    entry.selected = Some("a".repeat(32));
+    let mut trial = second;
+    trial.id = "c".repeat(32);
+    trial.imported = None;
+    trial.series = Some("series".into());
+    entry.takes.push(trial.clone());
+    trial.id = "d".repeat(32);
+    entry.takes.push(trial.clone());
+    let mut result = voice_pipeline::Outcome {
+        winner: trial.id.clone(),
+        review: true,
+        summary: String::new(),
+        completed: 2,
+    };
+    assert!(!replaced.select_winner(line, entry, "series", &result));
+    assert_eq!(entry.selected, Some("a".repeat(32)));
+    result.review = false;
+    assert!(!replaced.select_winner(line, entry, "another", &result));
+    entry.selected = Some("b".repeat(32));
+    assert!(!replaced.select_winner(line, entry, "series", &result));
+    entry.selected = Some("a".repeat(32));
+    assert!(replaced.select_winner(line, entry, "series", &result));
+    assert_eq!(entry.selected, Some(trial.id));
+    assert!(!replaced.current(line, &project));
+    Ok(())
+}
+#[test]
 fn no_cloud_retries_or_unscoped_voice() -> Result<()> {
     let catalog = fixture()?;
     for name in ["OpenRouter", "ElevenLabs", "Fish Audio", "Yandex SpeechKit"] {

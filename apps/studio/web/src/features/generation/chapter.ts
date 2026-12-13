@@ -10,6 +10,7 @@ export interface ChapterOptions {
   emotion: boolean
   actor: string
   reference: string
+  replaceImported?: boolean
 }
 export interface ChapterPreview {
   digest: string

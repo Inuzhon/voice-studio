@@ -89,7 +89,25 @@ impl Studio {
                         .map(voice_analysis::emotion::top)
                         .transpose()?;
                     item["emotion"] = json!(mood);
-                    self.cast(&line.id, key, plan.cast(line, mood), &show)
+                    let mut outcome = self.cast(&line.id, key, plan.cast(line, mood), &show)?;
+                    if line.replace.is_some() && !outcome.review {
+                        let library = self.library.lock().unwrap();
+                        let mut replaced = false;
+                        if !library.lines.contains_key(&line.id) && !self.stopping(key) {
+                            self.update(&line.id, |entry| {
+                                replaced = plan.select_winner(line, entry, key, &outcome);
+                                Ok(())
+                            })?;
+                        }
+                        item["replaced"] = json!(replaced);
+                        if !replaced {
+                            outcome.review = true;
+                            outcome
+                                .summary
+                                .push_str(" · выбор изменился, проверь вручную");
+                        }
+                    }
+                    Ok(outcome)
                 })();
                 match result {
                     Ok(outcome) => {
