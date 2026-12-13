@@ -52,7 +52,7 @@ impl Originals {
         let ids: Vec<_> = ids
             .into_iter()
             .filter(|id| {
-                c.journal.all.rows.contains_key(*id)
+                c.journal.merged.all.rows.contains_key(*id)
                     && !hidden.contains(*id)
                     && !c.recognizing.contains(*id)
                     && st.catalog().get(id).is_ok_and(recognizable)

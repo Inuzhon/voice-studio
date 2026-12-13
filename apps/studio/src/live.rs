@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(log["items"][0]["id"], *other);
         assert_eq!(
             log["sessions"],
-            json!([{"pid":1,"session_ms":0,"total":1,"at_ms":1}])
+            json!([{"pid":1,"session_ms":0,"total":1,"at_ms":1,"builds":["live"]}])
         );
         for field in ["matched", "remaining", "total", "unique"] {
             assert_eq!(log[field], 1, "{field}");
@@ -407,11 +407,13 @@ mod tests {
         assert_eq!(log["unique"], 3);
         assert_eq!(
             log["items"][0],
-            json!({"id":id,"at_ms":300,"count":3,"text":"Тест","source":"catalog","label":"TEST_A","group":"catalog","speaker":"A","en":"Test","playable":true,"pickedBy":null})
+            json!({"id":id,"at_ms":300,"count":3,"text":"Тест","source":"catalog","label":"TEST_A","group":"catalog","speaker":"A","en":"Test","playable":true,"pickedBy":null,
+                "builds":[{"id":"live","count":3,"at_ms":300}],"inLive":false,"inBuild":false})
         );
         assert_eq!(
             log["items"][1],
-            json!({"id":scene,"at_ms":200,"count":1,"text":"Привет!","source":"opening","label":"Начало","group":"scene","speaker":null,"en":null,"playable":false,"pickedBy":null})
+            json!({"id":scene,"at_ms":200,"count":1,"text":"Привет!","source":"opening","label":"Начало","group":"scene","speaker":null,"en":null,"playable":false,"pickedBy":null,
+                "builds":[{"id":"live","count":1,"at_ms":200}],"inLive":false,"inBuild":false})
         );
         assert_eq!(log["items"][2]["source"], "unknown");
         assert_eq!(log["remaining"], 3);

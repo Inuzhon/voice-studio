@@ -2,6 +2,7 @@ use super::*;
 
 struct Fixture {
     temp: tempfile::TempDir,
+    root: PathBuf,
     catalog: Catalog,
     heard: Mutex<Heard>,
     session: Mutex<relay::Session>,
@@ -9,7 +10,7 @@ struct Fixture {
 
 impl Host for Fixture {
     fn root(&self) -> &Path {
-        self.temp.path()
+        &self.root
     }
     fn catalog(&self) -> &Catalog {
         &self.catalog
@@ -38,7 +39,8 @@ impl Fixture {
     fn new() -> Result<Self> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("voices.tsv");
-        fs::create_dir(temp.path().join("live"))?;
+        let root = temp.path().join("voice-studio");
+        fs::create_dir_all(root.join("live"))?;
         fs::write(
             &path,
             concat!(
@@ -49,6 +51,7 @@ impl Fixture {
         Ok(Self {
             catalog: Catalog::load(&path)?,
             temp,
+            root,
             heard: Mutex::default(),
             session: Mutex::default(),
         })
@@ -72,6 +75,294 @@ fn hit(id: &str, seq: usize, session_ms: u64) -> String {
         "{}\n",
         json!({"pid":42,"session_ms":session_ms,"id":id,"seq":seq,"at_ms":seq})
     )
+}
+
+#[test]
+fn all_builds_share_events_hidden_picks_frequency_and_discovery() -> Result<()> {
+    let st = Fixture::new()?;
+    let a = &st.catalog.rows[0].id;
+    let b = "b".repeat(24);
+    let c = "c".repeat(24);
+    let d = "d".repeat(24);
+    let live = st.root().join("live");
+    let pause = st.temp.path().join("voice-pause-trials/0000000000000001");
+    let retake = st.temp.path().join("voice-retake-trials/0000000000000002");
+    let stream = st.root().join("acting/ensemble-release/stream");
+    let other = st.root().join("acting/story-release-01/stream");
+    let pack = st.root().join("acting/trial/pack");
+    for dir in [&pause, &retake, &stream, &pack] {
+        fs::create_dir_all(dir)?;
+    }
+    let repeated = hit(a, 1, 1);
+    fs::create_dir(live.join("missing-archive"))?;
+    fs::write(live.join("missing-archive/42-10.jsonl"), &repeated)?;
+    fs::write(live.join("missing.1.jsonl"), hit(&b, 2, 1))?;
+    fs::write(live.join("missing.jsonl"), hit(&b, 3, 1) + &repeated)?;
+    fs::write(
+        pause.join("missing.jsonl"),
+        hit(a, 1, 1) + &hit(a, 4, 1) + &hit(&b, 5, 1),
+    )?;
+    fs::write(retake.join("missing.jsonl"), hit(a, 1, 1) + &hit(a, 1, 2))?;
+    fs::write(stream.join("missing.jsonl"), hit(&c, 1, 2) + &hit(&b, 6, 2))?;
+    fs::write(pack.join("missing.jsonl"), hit(&c, 1, 2))?;
+    for bad in [
+        st.temp.path().join("voice-retake-trials/not-a-hash"),
+        st.root().join("acting/archive/backup"),
+    ] {
+        fs::create_dir_all(&bad)?;
+        fs::write(bad.join("missing.jsonl"), hit(&d, 10, 4))?;
+    }
+    let mut cursor = (0, 0);
+    assert_eq!(
+        discovery_batch(&st, &mut cursor)?
+            .into_iter()
+            .collect::<HashSet<_>>(),
+        HashSet::from([b.clone(), c.clone()])
+    );
+    let query = json!({"op":"liveStatus","missing":true,"order":"frequency"});
+    let first = st.poll(query.clone())?;
+    let log = &first["missing"];
+    assert_eq!(log["total"], 8);
+    assert_eq!(log["unique"], 3);
+    assert_eq!(log["builds"].as_array().unwrap().len(), 5);
+    assert_eq!(log["items"][0]["id"], b);
+    assert_eq!(log["items"][0]["count"], 4);
+    assert_eq!(log["items"][1]["count"], 3);
+    assert_eq!(log["items"][1]["builds"].as_array().unwrap().len(), 3);
+    assert_eq!(log["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(log["sessions"][0]["total"], 3);
+    assert_eq!(log["sessions"][1]["total"], 5);
+    assert_eq!(first, st.poll(query.clone())?);
+    let mut filter = query.clone();
+    filter["build"] = json!("retake:0000000000000002");
+    assert_eq!(st.poll(filter.clone())?["missing"]["total"], 2);
+    filter["pid"] = json!(42);
+    filter["session_ms"] = json!(2);
+    assert_eq!(st.poll(filter.clone())?["missing"]["total"], 1);
+    filter["build"] = json!("../live");
+    assert_eq!(st.poll(filter)?["missing"]["buildMissing"], true);
+    fs::create_dir_all(&other)?;
+    let fresh = other.join("missing.jsonl");
+    let split = hit(&d, 10, 3);
+    fs::write(&fresh, &split[..4])?;
+    assert_eq!(st.poll(query.clone())?["missing"]["skipped"], 1);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&fresh)?
+        .write_all(&split.as_bytes()[4..])?;
+    assert_eq!(discovery_batch(&st, &mut cursor)?, std::slice::from_ref(&d));
+    assert!(discovery_batch(&st, &mut cursor)?.is_empty());
+    let next = st.poll(query.clone())?;
+    assert_ne!(first["missingRevision"], next["missingRevision"]);
+    assert_eq!(next["missing"]["skipped"], 0);
+    assert_eq!(next["waiting"], 4);
+    let editor = Author {
+        id: "user".into(),
+        name: "Тест".into(),
+        role: "editor".into(),
+    };
+    api(&st, &editor, &json!({"op":"missPick","picked":true,"id":d}))?;
+    assert!(live.join("picks.json").is_file());
+    assert!(!other.join("picks.json").exists());
+    set_hidden(&st, &d, true);
+    set_hidden(&st, a, true);
+    let hidden = st.poll(query.clone())?;
+    assert_eq!(hidden["waiting"], 2);
+    assert_eq!(hidden["missing"]["total"], 5);
+    assert_eq!(hidden["missing"]["selected"], 0);
+    assert_eq!(hidden["missing"]["sessions"].as_array().unwrap().len(), 2);
+    set_hidden(&st, &d, false);
+    assert_eq!(st.poll(query.clone())?["missing"]["selected"], 1);
+    fs::write(&fresh, b"")?;
+    assert_eq!(st.poll(query.clone())?["waiting"], 2);
+    fs::remove_file(stream.join("missing.jsonl"))?;
+    assert_eq!(st.poll(query.clone())?["missing"]["total"], 4);
+    set_hidden(&st, a, false);
+    let rebuilt = st.poll(query.clone())?;
+    *st.heard.lock().unwrap() = Heard::default();
+    assert_eq!(st.poll(query)?["missing"], rebuilt["missing"]);
+    Ok(())
+}
+
+#[test]
+fn replaces_growing_file_without_losing_other_builds_and_recovers_bad_segment() -> Result<()> {
+    let st = Fixture::new()?;
+    let source = st.root().join("acting/release");
+    fs::create_dir_all(&source)?;
+    let live = st.root().join("live/missing.jsonl");
+    let a = "a".repeat(24);
+    let b = "b".repeat(24);
+    let c = "c".repeat(24);
+    fs::write(&live, hit(&a, 1, 1))?;
+    let q = json!({"op":"liveStatus","missing":true});
+    assert_eq!(st.poll(q.clone())?["missing"]["total"], 1);
+    fs::create_dir(source.join("stream"))?;
+    let file = source.join("stream/missing.jsonl");
+    assert_eq!(st.poll(q.clone())?["missing"]["total"], 1);
+    fs::write(&file, hit(&b, 2, 1))?;
+    assert_eq!(st.poll(q.clone())?["missing"]["total"], 2);
+    fs::write(&file, hit(&c, 3, 1) + &hit(&c, 4, 1))?;
+    let newest = st.poll(q.clone())?;
+    assert_eq!(newest["missing"]["total"], 3);
+    assert_eq!(newest["missing"]["items"][0]["id"], c);
+    assert_eq!(newest["missing"]["items"][0]["count"], 2);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)?
+        .set_len((2 << 20) + 1)?;
+    let partial = st.poll(q.clone())?;
+    assert_eq!(partial["missing"]["builds"][1]["failed"], true);
+    assert_eq!(partial["missing"]["total"], 3);
+    fs::write(&file, hit(&a, 1, 1))?;
+    let recovered = st.poll(q)?;
+    assert_eq!(recovered["missing"]["builds"][1]["failed"], false);
+    assert_eq!(recovered["missing"]["total"], 1);
+    Ok(())
+}
+
+#[test]
+fn selected_build_uses_its_own_published_ids_without_editing_live() -> Result<()> {
+    let st = Fixture::new()?;
+    let id = &st.catalog.rows[0].id;
+    let dir = st.root().join("acting/story-release-01/stream");
+    fs::create_dir_all(dir.parent().unwrap())?;
+    let data = voice_core::audio::encoded(&vec![100; 960])?;
+    let wav = st.root().join("take.wav");
+    fs::write(&wav, &data)?;
+    let mut route = Route {
+        id: id.clone(),
+        samples: 960,
+        skip: 0,
+        take: Some(blake3::hash(&data).to_string()),
+        packets: vec![Packet {
+            hash: "a".repeat(64),
+            frames: 960,
+        }],
+        scene: false,
+        standalone: false,
+    };
+    let mut export = stream::Export::new(Some(&dir))?;
+    export.append(&route, Some(&wav))?;
+    let report = export.finish()?;
+    fs::write(dir.join("global-v1.bin"), b"fixture")?;
+    let before = st.poll(json!({"op":"liveStatus","missing":true}))?;
+    assert_eq!(
+        before["missing"]["builds"][0]["id"],
+        "stream:story-release-01"
+    );
+    assert_eq!(before["missing"]["builds"][0]["total"], 0);
+    fs::write(dir.join("missing.jsonl"), hit(id, 1, 1))?;
+    let base = json!({"op":"liveStatus","missing":true,"unresolved":true,"ids":[id]});
+    assert_eq!(st.poll(base.clone())?["missing"]["remaining"], 1);
+    let mut q = base.clone();
+    q["build"] = json!("stream:story-release-01");
+    let log = st.poll(q.clone())?;
+    assert_eq!(log["missing"]["remaining"], 0);
+    assert_eq!(log["missing"]["buildPublished"], 1);
+    assert_eq!(log["missing"]["selection"][id]["pick"], false);
+    assert_eq!(log["waiting"], 1);
+    q["unresolved"] = json!(false);
+    assert_eq!(st.poll(q.clone())?["missing"]["items"][0]["inBuild"], true);
+    fs::write(
+        dir.join(format!("indices/{}.bin", report.index.unwrap())),
+        b"corrupt",
+    )?;
+    let invalid = st.poll(q.clone())?;
+    assert_eq!(invalid["missing"]["buildError"], true);
+    assert_eq!(invalid["missing"]["remaining"], 1);
+    let path = dir.join("current.json");
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({"version":1,"entries":[&route]}))?,
+    )?;
+    assert_eq!(st.poll(q.clone())?["missing"]["remaining"], 0);
+    route.take = None;
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({"version":1,"entries":[&route]}))?,
+    )?;
+    assert_eq!(st.poll(q)?["missing"]["remaining"], 1);
+    assert!(!st.root().join("live/current.json").exists());
+    Ok(())
+}
+
+#[test]
+#[ignore = "read-only check of the configured local miss journals"]
+fn configured_misses_summary() -> Result<()> {
+    let paths = voice_core::paths::Paths::load()?;
+    configure_engine(&paths.inspector)?;
+    let root = paths.bench.join("voice-studio");
+    let live = root.join("live");
+    ensure!(live.is_dir(), "Не найден локальный каталог live");
+    let hidden: HashSet<_> = voice_project::catalog::load_project(&root)?
+        .into_iter()
+        .filter_map(|(id, r)| r.hidden.then_some(id))
+        .collect();
+    let mut c = Cache::default();
+    let start = Instant::now();
+    c.refresh(&live)?;
+    let cold = start.elapsed();
+    let start = Instant::now();
+    c.refresh(&live)?;
+    let warm = start.elapsed();
+    let sessions = |counts: &voice_project::misses::Counts| {
+        counts
+            .sessions
+            .values()
+            .filter(|s| s.visible(&hidden).next().is_some())
+            .count()
+    };
+    eprintln!(
+        "Первое чтение {cold:?}, повтор {warm:?}. Скрыто в проекте {}",
+        hidden.len()
+    );
+    for (name, build) in &c.journal.builds {
+        let totals = &build.counts.all;
+        if totals.rows.is_empty()
+            && !build.failed
+            && build.skipped() == 0
+            && !build.dir.join("global-v1.bin").is_file()
+        {
+            continue;
+        }
+        let edition = if name == "live" {
+            None
+        } else {
+            c.releases.read(name, build)?
+        };
+        let waiting = totals
+            .visible(&hidden)
+            .filter(|(id, _)| {
+                !c.active.contains(*id) && !edition.is_some_and(|ids| ids.contains(*id))
+            })
+            .count();
+        eprintln!(
+            "{name} · {} событий · {} реплик · {} без подмены · {} сеансов · {} дублей в сборке · {} повреждённых · ошибка чтения {}",
+            totals.session_stats(&hidden).0,
+            totals.visible(&hidden).count(),
+            waiting,
+            sessions(&build.counts),
+            if name == "live" {
+                c.active.len()
+            } else {
+                edition.map_or(0, HashSet::len)
+            },
+            build.skipped(),
+            build.failed
+        );
+    }
+    let total = &c.journal.merged.all;
+    eprintln!(
+        "Все сборки · {} событий · {} реплик · {} без подмены live · {} сеансов",
+        total.session_stats(&hidden).0,
+        total.visible(&hidden).count(),
+        total
+            .visible(&hidden)
+            .filter(|(id, _)| !c.active.contains(*id))
+            .count(),
+        sessions(&c.journal.merged)
+    );
+    Ok(())
 }
 
 #[test]
@@ -281,7 +572,7 @@ fn search_and_session_filter_precede_pagination_even_for_reused_pid() -> Result<
     let mut cache = Cache::default();
     cache.refresh(&dir)?;
     let hidden = HashSet::new();
-    let page = |query| cache.page(st.catalog(), &hidden, &query);
+    let mut page = |query| cache.page(st.catalog(), &hidden, &query);
     let last = page(json!({"offset":250,"limit":50,"pid":42,"session_ms":2}))?;
     assert_eq!(last["matched"], 253);
     assert_eq!(last["items"].as_array().unwrap().len(), 3);
@@ -338,7 +629,7 @@ fn monitor_checks_header_only_and_plain_status_keeps_journal_cold() -> Result<()
             .lock()
             .unwrap()
             .journal
-            .segments
+            .builds
             .is_empty()
     );
     fs::write(dir.join("global-v1.bin"), &binary[..48])?;

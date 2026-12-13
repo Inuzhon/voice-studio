@@ -72,6 +72,13 @@ fn record_layout_checksum_and_tail_clipping() -> Result<()> {
     let bytes = fs::read(dest.join("indices").join(format!("{key}.bin")))?;
     assert_eq!(key, blake3::hash(&bytes).to_string());
     assert_eq!(report.index.as_deref(), Some(key));
+    let index = dest.join("indices").join(format!("{key}.bin"));
+    let ids = published(&index, blake3::Hash::from_hex(key)?)?;
+    assert_eq!(
+        ids,
+        HashSet::from([format!("{:024x}", 42), format!("{:024x}", 43)])
+    );
+    assert!(published(&index, blake3::hash(b"tamper")).is_err());
     assert_eq!(bytes.len() as u64, report.index_bytes);
     assert_eq!(&bytes[..16], b"VODKAV02\x03\0\0\0\x07\0\0\0");
     let mut p = 16;

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{BufWriter, Seek, Write},
+    io::{BufReader, BufWriter, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -16,6 +16,66 @@ const MAX_PREFIX: u64 = 1 << 30;
 const MAX_INDEX: u64 = 2_254_857_830;
 const PREFIX: u32 = 3840;
 const MAGIC: &[u8; 8] = b"VODKAV02";
+
+/// Read just the published IDs. Validate the immutable index in one bounded
+/// pass without opening the PCM files or collecting packet metadata.
+pub(crate) fn published(path: &Path, expected: blake3::Hash) -> Result<HashSet<String>> {
+    let file = File::open(path)?;
+    let len = file.metadata()?.len();
+    ensure!((16..=MAX_INDEX).contains(&len));
+    let mut file = BufReader::with_capacity(128 << 10, file);
+    let mut header = [0; 16];
+    file.read_exact(&mut header)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(&header);
+    let count = u32::from_le_bytes(header[8..12].try_into()?);
+    let packets = u32::from_le_bytes(header[12..].try_into()?);
+    ensure!(&header[..8] == MAGIC && (1..=MAX_ROUTES).contains(&count) && packets <= MAX_PACKETS);
+    let mut seen = HashSet::with_capacity(count as usize);
+    let mut ids = HashSet::new();
+    let mut payload = Vec::new();
+    let mut remaining = packets;
+    let mut prefix = 0u64;
+    let mut consumed = 16;
+    for _ in 0..count {
+        let mut record = [0; 56];
+        file.read_exact(&mut record)?;
+        hash.update(&record);
+        let id: [u8; 12] = record[..12].try_into()?;
+        let samples = u32::from_le_bytes(record[12..16].try_into()?);
+        let skip = u16::from_le_bytes(record[16..18].try_into()?);
+        let n = u16::from_le_bytes(record[18..20].try_into()?);
+        let flags = u32::from_le_bytes(record[20..24].try_into()?);
+        let take = flags & 2 != 0;
+        ensure!(
+            seen.insert(id)
+                && (1..=crate::MAX_SAMPLES).contains(&samples)
+                && skip <= 5760
+                && (1..=12000).contains(&n)
+                && u32::from(n) <= remaining
+                && matches!(flags, 0 | 1 | 2 | 3 | 7)
+                && take != (record[24..] == [0; 32])
+        );
+        remaining -= u32::from(n);
+        let bytes = if take {
+            let mut plain = [0; 16];
+            plain[4..].copy_from_slice(&id);
+            ids.insert(format!("{:024x}", u128::from_be_bytes(plain)));
+            2 * samples.min(PREFIX)
+        } else {
+            0
+        };
+        prefix += u64::from(bytes);
+        let size = usize::from(n) * 34 + bytes as usize;
+        consumed += 56 + size as u64;
+        ensure!(consumed <= len && prefix <= MAX_PREFIX);
+        payload.resize(size, 0);
+        file.read_exact(&mut payload)?;
+        hash.update(&payload);
+    }
+    ensure!(remaining == 0 && consumed == len && hash.finalize() == expected);
+    Ok(ids)
+}
 
 #[derive(Default, Debug)]
 pub struct Report {

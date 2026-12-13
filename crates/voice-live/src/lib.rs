@@ -1,6 +1,7 @@
 //! Owner-published, immutable WAVs and a single atomic routing table.
 mod journal;
 pub use journal::{Originals, discovery_batch, discovery_state, set_hidden, unresolved_misses};
+pub use voice_project::misses::Miss;
 pub mod library;
 pub mod relay;
 pub mod stream;
@@ -550,15 +551,6 @@ fn event(st: &impl Host, path: &Path) -> Result<Value> {
         journal::add_scene(st, &data.id, &mut value);
     }
     Ok(value)
-}
-
-#[derive(Clone, Deserialize)]
-pub struct Miss {
-    pub id: String,
-    pub pid: u32,
-    pub session_ms: Option<u64>,
-    pub seq: u64,
-    pub at_ms: u64,
 }
 
 #[derive(Deserialize)]

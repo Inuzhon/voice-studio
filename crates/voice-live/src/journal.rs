@@ -2,13 +2,10 @@
 //! reads appended bytes on demand and never holds the relay lock during I/O.
 use super::*;
 mod batch;
+mod published;
 pub use batch::Originals;
-use std::{
-    cmp::Reverse,
-    collections::HashMap,
-    io::{Seek, SeekFrom},
-    time::SystemTime,
-};
+use std::{cmp::Reverse, collections::HashMap, time::SystemTime};
+use voice_project::misses::{Journal, Totals};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp {
@@ -103,194 +100,6 @@ pub(super) fn revision(dir: &Path) -> String {
 }
 
 #[derive(Default)]
-struct LineHits {
-    last: u64,
-    count: usize,
-}
-
-#[derive(Default)]
-struct Totals {
-    rows: HashMap<String, LineHits>,
-    last: u64,
-    total: usize,
-}
-
-impl Totals {
-    fn record(&mut self, hit: &Miss) {
-        self.total += 1;
-        self.last = self.last.max(hit.at_ms);
-        let entry = self.rows.entry(hit.id.clone()).or_default();
-        entry.last = entry.last.max(hit.at_ms);
-        entry.count += 1;
-    }
-
-    fn visible<'a>(
-        &'a self,
-        hidden: &'a HashSet<String>,
-    ) -> impl Iterator<Item = (&'a String, &'a LineHits)> {
-        self.rows.iter().filter(|(id, _)| !hidden.contains(*id))
-    }
-
-    fn session_stats(&self, hidden: &HashSet<String>) -> (usize, u64) {
-        if hidden.is_empty() {
-            return (self.total, self.last);
-        }
-        self.visible(hidden).fold((0, 0), |(n, last), (_, hits)| {
-            (n + hits.count, last.max(hits.last))
-        })
-    }
-}
-
-type Session = (u32, u64);
-type EventKey = (Session, u64, u64);
-
-#[derive(Default)]
-struct Journal {
-    epoch: u64,
-    all: Totals,
-    firsts: Vec<Miss>,
-    sessions: HashMap<Session, Totals>,
-    // Only adjoining segments may overlap during rollover.
-    previous: HashSet<EventKey>,
-    current: HashSet<EventKey>,
-    segments: Vec<Stamp>,
-    // Archive files never change in place. Only inspect the directory
-    // again when the game rotates segments.
-    prefix: Option<(Option<Stamp>, Option<Stamp>)>,
-    offset: u64,
-    skipped: usize,
-    partial: bool,
-}
-
-impl Journal {
-    fn record(&mut self, line: &[u8]) -> bool {
-        let Ok(hit) = serde_json::from_slice::<Miss>(line) else {
-            return false;
-        };
-        if !hex(&hit.id, 24) || hit.at_ms > 8_640_000_000_000_000 {
-            return false;
-        }
-        let session = (hit.pid, hit.session_ms.unwrap_or_default());
-        let key = (session, hit.seq, hit.at_ms);
-        if self.current.insert(key) && !self.previous.contains(&key) {
-            let unique = self.all.rows.len();
-            self.all.record(&hit);
-            self.sessions.entry(session).or_default().record(&hit);
-            if self.all.rows.len() > unique {
-                self.firsts.push(hit);
-            }
-        }
-        true
-    }
-
-    fn refresh(&mut self, dir: &Path) -> Result<()> {
-        let archive = dir.join("missing-archive");
-        let previous = dir.join("missing.1.jsonl");
-        let current = dir.join("missing.jsonl");
-        let prefix = (stamp(&archive)?, stamp(&previous)?);
-        let tail = stamp(&current)?;
-        if self.prefix == Some(prefix)
-            && let Some(s) = tail
-            && let Some(&old) = self.segments.last()
-        {
-            if old == s {
-                return Ok(());
-            }
-            if s.created == old.created && s.len > old.len {
-                return self.ingest(&current, s, true);
-            }
-        }
-        self.prefix = None;
-        let mut files = Vec::new();
-        if prefix.0.is_some() {
-            for entry in fs::read_dir(archive)? {
-                let entry = entry?;
-                let path = entry.path();
-                if path.extension().is_some_and(|e| e == "jsonl") && entry.file_type()?.is_file() {
-                    files.push(path);
-                }
-            }
-            // Names are <pid>-<rotation time in ns>. The PID can be reused.
-            files.sort_by_key(|path| {
-                path.file_stem()?
-                    .to_str()?
-                    .rsplit('-')
-                    .next()?
-                    .parse::<u128>()
-                    .ok()
-            });
-        }
-        let mut segments = Vec::new();
-        for path in files {
-            if let Some(s) = stamp(&path)? {
-                segments.push((path, s));
-            }
-        }
-        if let Some(s) = prefix.1 {
-            segments.push((previous, s));
-        }
-        if let Some(s) = tail {
-            segments.push((current, s));
-        }
-        // Renames preserve stamps. Rebuild only for removed, replaced or
-        // truncated history, never for a normal append or rotation.
-        let n = self.segments.len();
-        if n > segments.len()
-            || self.segments.iter().enumerate().any(|(i, old)| {
-                let new = segments[i].1;
-                *old != new && (i + 1 != n || old.len >= new.len || old.created != new.created)
-            })
-        {
-            *self = Self {
-                epoch: self.epoch.wrapping_add(1),
-                ..Default::default()
-            };
-        }
-        for (i, (path, s)) in segments
-            .into_iter()
-            .enumerate()
-            .skip(self.segments.len().saturating_sub(1))
-        {
-            if self.segments.get(i) == Some(&s) {
-                continue;
-            }
-            self.ingest(&path, s, i < self.segments.len())?;
-        }
-        self.prefix = tail.map(|_| prefix);
-        Ok(())
-    }
-
-    fn ingest(&mut self, path: &Path, s: Stamp, append: bool) -> Result<()> {
-        ensure!(s.len <= 2 << 20, "Файл журнала превышает лимит движка");
-        let start = if append { self.offset } else { 0 };
-        let mut file = fs::File::open(path)?;
-        file.seek(SeekFrom::Start(start))?;
-        let mut bytes = vec![0; (s.len - start) as usize];
-        file.read_exact(&mut bytes)?;
-        if append {
-            self.segments.pop();
-        } else {
-            self.skipped += usize::from(self.partial);
-            self.previous = std::mem::take(&mut self.current);
-        }
-        self.segments.push(s);
-        self.offset = start;
-        self.partial = false;
-        for line in bytes.split_inclusive(|&b| b == b'\n') {
-            let valid = line == b"\n" || self.record(line);
-            if line.ends_with(b"\n") {
-                self.offset += line.len() as u64;
-                self.skipped += usize::from(!valid);
-            } else {
-                // Re-read an unterminated tail on the next append.
-                self.partial = !valid;
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Default)]
 pub(super) struct Cache {
     picks: BTreeMap<String, String>,
     recognizing: HashSet<String>,
@@ -298,6 +107,7 @@ pub(super) struct Cache {
     discovery: String,
     generation: u64,
     journal: Journal,
+    releases: published::Releases,
     table_stamp: Option<Stamp>,
     active: HashSet<String>,
     scene_stamp: Option<Stamp>,
@@ -362,7 +172,7 @@ impl Cache {
     // Count the union so hiding an already published line never subtracts it twice.
     fn sync_waiting(&self, st: &impl Host) -> std::sync::Arc<HashSet<String>> {
         let hidden = st.heard().lock().unwrap().hidden.clone();
-        let rows = &self.journal.all.rows;
+        let rows = &self.journal.merged.all.rows;
         let excluded = self
             .active
             .union(&hidden)
@@ -372,9 +182,45 @@ impl Cache {
         hidden
     }
 
-    fn page(&self, catalog: &Catalog, hidden: &HashSet<String>, v: &Value) -> Result<Value> {
-        let mut sessions = self
-            .journal
+    fn page(&mut self, catalog: &Catalog, hidden: &HashSet<String>, v: &Value) -> Result<Value> {
+        let key = v["build"].as_str().unwrap_or_default();
+        ensure!(key.len() <= 64, "Неверная сборка");
+        let builds = &self.journal.builds;
+        let build = builds.get(key);
+        let empty_counts = voice_project::misses::Counts::default();
+        let counts = if key.is_empty() {
+            &self.journal.merged
+        } else {
+            build.map_or(&empty_counts, |b| &b.counts)
+        };
+        let (extra, edition_error) = match build.filter(|_| key != "live") {
+            Some(b) => match self.releases.read(key, b) {
+                Ok(set) => (set, set.is_none()),
+                Err(_) => (None, true),
+            },
+            None => (None, false),
+        };
+        let is_active =
+            |id: &str| self.active.contains(id) || extra.is_some_and(|ids| ids.contains(id));
+        let mut skipped = 0;
+        let mut sources = Vec::new();
+        for (name, b) in builds {
+            let (total, last) = b.counts.all.session_stats(hidden);
+            if key.is_empty() || key == name {
+                skipped += b.skipped();
+            }
+            // A staged release can be selected before its first miss. Other
+            // working packs without an index or history stay out of the list.
+            if total > 0
+                || b.failed
+                || b.skipped() > 0
+                || key == name
+                || b.dir.join("global-v1.bin").is_file()
+            {
+                sources.push(json!({"id":name,"total":total,"at_ms":last,"failed":b.failed}));
+            }
+        }
+        let mut sessions = counts
             .sessions
             .iter()
             .filter_map(|(&key, totals)| {
@@ -384,16 +230,21 @@ impl Cache {
             .collect::<Vec<_>>();
         sessions.sort_unstable();
         let sessions = sessions.into_iter().map(|(Reverse(last), (pid, session_ms), total)| {
-            json!({"pid":pid,"session_ms":session_ms,"total":total,"at_ms":last})
+            let sources = builds.iter().filter_map(|(name,b)|{
+                ((key.is_empty() || key==name) && b.counts.sessions.get(&(pid,session_ms))
+                    .is_some_and(|t|t.visible(hidden).next().is_some())).then_some(name)
+            }).collect::<Vec<_>>();
+            json!({"pid":pid,"session_ms":session_ms,"total":total,"at_ms":last,"builds":sources})
         }).collect::<Vec<_>>();
         let empty = Totals::default();
-        let totals = if v["pid"].is_null() {
-            &self.journal.all
+        let session = if v["pid"].is_null() {
+            None
         } else {
             let pid = u32::try_from(v["pid"].as_u64().context("Неверный PID")?)?;
             let session = v["session_ms"].as_u64().unwrap_or_default();
-            self.journal.sessions.get(&(pid, session)).unwrap_or(&empty)
+            Some((pid, session))
         };
+        let totals = counts.view(session).unwrap_or(&empty);
         let limit = v["limit"].as_u64().unwrap_or(100).clamp(1, 100) as usize;
         let offset = v["offset"].as_u64().unwrap_or_default() as usize;
         let search = v["search"]
@@ -413,7 +264,7 @@ impl Cache {
         for (id, hits) in totals.visible(hidden) {
             unique += 1;
             total += hits.count;
-            let resolved = self.active.contains(id);
+            let resolved = is_active(id);
             if !resolved {
                 remaining += 1;
             } else if v["unresolved"] == true {
@@ -482,12 +333,25 @@ impl Cache {
             if active {
                 resolved.push(id);
             }
+            let source_counts = builds
+                .iter()
+                .filter_map(|(name, b)| {
+                    if !key.is_empty() && key != name {
+                        return None;
+                    }
+                    let hit = b.counts.view(session)?.rows.get(id)?;
+                    Some(json!({"id":name,"count":hit.count,"at_ms":hit.last}))
+                })
+                .collect::<Vec<_>>();
+            let mut item = json!({"id":id,"source":"unknown","group":"unknown","at_ms":last,"count":count,
+                "builds":source_counts,"pickedBy":self.picks.get(id),"inLive":self.active.contains(id),
+                "inBuild":extra.is_some_and(|ids|ids.contains(id))});
             let (source, label, text) = if let Ok(row) = catalog.get(id) {
                 ("catalog", &row.label, &row.ru)
             } else if let Some((label, text)) = self.scenes.get(id) {
                 ("opening", label, text)
             } else {
-                items.push(json!({"id":id,"source":"unknown","at_ms":last,"count":count,"group":"unknown","pickedBy":self.picks.get(id)}));
+                items.push(item);
                 continue;
             };
             let text = markup
@@ -496,9 +360,13 @@ impl Cache {
                 .collect::<Vec<_>>()
                 .join(" ");
             let row = catalog.get(id).ok();
-            let mut item = json!({"id":id,"source":source,"label":label,"text":text,"at_ms":last,"count":count,
-                "group":group(catalog,id,&self.scenes),"speaker":row.map(|r|&r.hint),"en":row.map(|r|r.original_text.get().unwrap_or(&r.en)),
-                "playable":row.is_some_and(|r|r.status=="single"),"pickedBy":self.picks.get(id)});
+            item["source"] = json!(source);
+            item["label"] = json!(label);
+            item["text"] = json!(text);
+            item["group"] = json!(group(catalog, id, &self.scenes));
+            item["speaker"] = json!(row.map(|r| &r.hint));
+            item["en"] = json!(row.map(|r| r.original_text.get().unwrap_or(&r.en)));
+            item["playable"] = json!(row.is_some_and(|r| r.status == "single"));
             if row.is_some_and(batch::recognizable) {
                 item["recognition"] = json!(if self.recognizing.contains(id) {
                     "pending"
@@ -510,17 +378,21 @@ impl Cache {
         }
         let mut result = json!({"items":items,"sessions":sessions,"total":total,"unique":unique,"selected":selected,"discovery":self.discovery,
             "remaining":remaining,"matched":matched,"offset":offset,"limit":limit,"resolved":resolved,
-            "skipped":self.journal.skipped+usize::from(self.journal.partial),"sceneError":self.scene_error});
+            "skipped":skipped,"sceneError":self.scene_error,"builds":sources,
+            "buildError":edition_error,"buildMissing":!key.is_empty() && build.is_none(),
+            "buildPublished":extra.map(HashSet::len)});
         // Off-page choices can change too (job cancellation, another editor).
         // Refresh them with the current page, never with a query per line.
         if v.get("ids").is_some() {
             let mut selection = serde_json::Map::new();
             for id in batch::ids(v)? {
-                let options = if hidden.contains(id) || !self.journal.all.rows.contains_key(id) {
+                let options = if hidden.contains(id)
+                    || !self.journal.merged.all.rows.contains_key(id)
+                {
                     Value::Null
                 } else {
                     json!({
-                        "pick": !self.active.contains(id) && !self.picks.contains_key(id),
+                        "pick": !is_active(id) && !self.picks.contains_key(id),
                         "recognize": !self.recognizing.contains(id) && catalog.get(id).is_ok_and(batch::recognizable)
                     })
                 };
@@ -565,7 +437,7 @@ pub(super) fn pick(st: &impl Host, author: &Author, dir: &Path, v: &Value) -> Re
     let mut next = c.picks.clone();
     let mut added = Vec::new();
     for id in ids {
-        if !c.journal.all.rows.contains_key(id) {
+        if !c.journal.merged.all.rows.contains_key(id) {
             ensure!(batch, "Пропуск не найден");
         } else if !enabled {
             next.remove(id);
@@ -599,7 +471,13 @@ pub(super) fn pick(st: &impl Host, author: &Author, dir: &Path, v: &Value) -> Re
 pub(super) fn summary(st: &impl Host, dir: &Path, v: &mut Value) {
     let cache = st.heard().lock().unwrap().journal.clone();
     let c = cache.lock().unwrap();
-    v["missingRevision"] = json!(format!("{}-{}", revision(dir), c.generation));
+    v["missingRevision"] = json!(format!(
+        "{}-{}-{}-{}",
+        revision(dir),
+        c.generation,
+        c.journal.revision,
+        c.journal.builds.len()
+    ));
     v["publishedTotal"] = json!(c.active.len());
 }
 
@@ -675,13 +553,16 @@ pub fn unresolved_misses(st: &impl Host) -> Result<Vec<Miss>> {
     let mut cache = cache.lock().unwrap();
     cache.refresh(&st.root().join("live"))?;
     let hidden = st.heard().lock().unwrap().hidden.clone();
-    Ok(cache
+    let mut misses = cache
         .journal
         .firsts
         .iter()
         .filter(|hit| !hidden.contains(&hit.id) && !cache.active.contains(&hit.id))
         .cloned()
-        .collect())
+        .collect::<Vec<_>>();
+    drop(cache);
+    misses.sort_by_key(|hit| hit.at_ms);
+    Ok(misses)
 }
 #[cfg(test)]
 mod tests;
