@@ -89,6 +89,8 @@ fn api(
         "sceneList" => Ok(st.library.lock().unwrap().scenes()),
         "pauses" => st.pause_report(v),
         "pauseRun" if author.owner() => Ok(json!(st.queue_pauses()?)),
+        "retakes" => st.retake_report(v, author.owner()),
+        "retakeRun" if author.owner() => Ok(json!(st.queue_retake(v)?)),
         "review" | "save" => team::write(st, author, v, access.enabled),
         "feed" => team::feed(st, v),
         "changes" => {
@@ -517,6 +519,15 @@ fn handle(r: &mut Request, st: &Studio, access: &team::Access) -> Result<(&'stat
         (serde_json::from_slice(&body)?, None)
     };
     team::allow(&author, &v)?;
+    if v["op"] == "retakeRun" {
+        ensure!(
+            !token.is_empty() && author.owner() && author.id == "owner",
+            "Только локальный владелец"
+        );
+    }
+    if v["op"] == "retakeAudio" {
+        return Ok(("audio/wav", st.retake_audio(&v)?));
+    }
     if v["op"] == "pauseAudio" {
         return Ok(("audio/wav", st.pause_audio(&v)?));
     }

@@ -301,7 +301,7 @@ pub fn allow(author: &Author, v: &Value) -> Result<()> {
     match arg(v, "op")? {
         "info" | "jobs" | "line" | "list" | "audio" | "parts" | "matches" | "voices" | "review"
         | "feed" | "changes" | "compareList" | "compareAudio" | "liveStatus" | "sceneList"
-        | "sceneAudio" | "gallery" | "pauses" | "pauseAudio" => Ok(()),
+        | "sceneAudio" | "gallery" | "pauses" | "pauseAudio" | "retakes" | "retakeAudio" => Ok(()),
         "profiles"
             if matches!(
                 v["action"].as_str().unwrap_or("list"),

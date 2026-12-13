@@ -74,9 +74,13 @@ if [ "$build" = yes ]; then
     fi
     # A running Windows editor pins its EXE. The read-only scanner and stream
     # publisher can build separately. The importer takes studio.lock for writes.
-    if [ "${1-}" = --import-foreign ] || { [ "${1-}" = --acting ] && [ "${3-}" = stream-export ]; }; then
+    if [ "${1-}" = --import-foreign ] || { [ "${1-}" = --acting ] && { [ "${3-}" = stream-export ] || [ "${3-}" = retake ]; }; }; then
         cargo.exe build --release --locked --bin voice-studio --target-dir target/import-cli
         exe=./target/import-cli/release/voice-studio.exe
+        if [ "${3-}" = retake ] && [ -f target/release/workers/qwen-batch.exe ]; then
+            mkdir -p target/import-cli/release/workers
+            cp -u target/release/workers/qwen-batch.exe target/import-cli/release/workers/
+        fi
     else
         cargo.exe build --release --locked --bin voice-studio --bin voice-pack --bin opus-index --target-dir target
     fi

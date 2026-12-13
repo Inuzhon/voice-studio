@@ -24,6 +24,7 @@ pub(crate) mod police;
 mod police_pack;
 mod recast;
 mod report;
+pub(crate) mod retake;
 mod story;
 pub(crate) mod sync;
 mod wave;
@@ -142,6 +143,13 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
     ensure!(valid_role(key), "Недопустимое имя подборки");
     let dir = st.config.root.join("acting").join(key);
     fs::create_dir_all(&dir)?;
+    if let [cmd, sub] = &args[1..]
+        && cmd == "retake"
+        && sub == "check"
+        && dir.join("session.json").is_file()
+    {
+        return retake::run(st, &dir, &args[2..]);
+    }
     if let [cmd, chapter, first, last] = &args[1..]
         && cmd == "story-scan"
     {
@@ -173,6 +181,9 @@ pub fn run(st: &Studio, args: &[String]) -> Result<()> {
         .truncate(false)
         .open(dir.join("session.lock"))?;
     lock.try_lock().context("Подборка занята")?;
+    if args.get(1).is_some_and(|s| s == "retake") {
+        return retake::run(st, &dir, &args[2..]);
+    }
     match &args[1..] {
         [cmd] if cmd == "compare-dubs" => recast::compare(st, &dir),
         [cmd, role] if cmd == "recast" => recast::run(st, &dir, role, false),

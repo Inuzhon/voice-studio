@@ -57,7 +57,11 @@ fn directory(parent: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn transcript(root: &Path, path: &Path) -> Result<asr::Transcript> {
+pub(super) fn tight_cuts(pcm: &[i16], words: &[asr::Word]) -> (Vec<i16>, Vec<usize>) {
+    boundaries::tighter(pcm, words)
+}
+
+pub(super) fn transcript(root: &Path, path: &Path) -> Result<asr::Transcript> {
     let key = blake3::hash(&voice_live::bounded(
         path,
         u64::from(voice_live::MAX_SAMPLES) * 2 + 44,

@@ -16,6 +16,7 @@ use voice_core::archive;
 mod chapter;
 mod originals;
 mod pauses;
+mod retakes;
 mod speakers;
 #[cfg(test)]
 pub use voice_jobs::Job;
@@ -25,6 +26,7 @@ pub use voice_pipeline::{id, now};
 
 enum Action {
     PauseSync,
+    Retake(Arc<retakes::Order>),
     OriginalSpeech(voice_live::Originals),
     ImportPart(editor::Fragment, tempfile::TempPath),
     Fragment(editor::Fragment),
@@ -65,6 +67,7 @@ pub struct Studio {
     queue: Queue<Action>,
     original_lock: Mutex<()>,
     pauses: pauses::Pauses,
+    retake_job: retakes::Pending,
 }
 impl Studio {
     pub fn new(config: Config) -> Result<Arc<Self>> {
@@ -105,6 +108,7 @@ impl Studio {
             queue,
             original_lock: Mutex::new(()),
             pauses: pauses::Pauses::default(),
+            retake_job: Mutex::default(),
         });
         let Some(worker) = worker else {
             return Ok(studio);
@@ -233,6 +237,7 @@ impl Studio {
                 Action::Chapter(_)
                 | Action::Score { .. }
                 | Action::Identify(_)
+                | Action::Retake(_)
                 | Action::PauseSync => -1,
                 Action::ImportPart(..) | Action::Fragment(_) | Action::Montage(_) => 1,
                 _ => 0,
@@ -244,6 +249,7 @@ impl Studio {
                     | Action::Score { .. }
                     | Action::Identify(_)
                     | Action::PauseSync
+                    | Action::Retake(_)
                     | Action::OriginalSpeech(_)
             ),
             recover_waiting: matches!(
@@ -417,6 +423,7 @@ impl Studio {
         let root = &self.config.root;
         match t.action {
             Action::PauseSync => self.run_pauses(&t.key, &progress),
+            Action::Retake(order) => self.run_retake(&t.key, &order, &progress),
             Action::OriginalSpeech(batch) => self.run_originals(&t.key, &batch),
             Action::Fragment(f) => f.generate(self, &t.line, &t.key, &progress, None),
             Action::ImportPart(f, path) => {
