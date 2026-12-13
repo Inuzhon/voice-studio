@@ -139,7 +139,7 @@ struct Check<'a> {
 
 // WeSpeaker pools the entire input. Long empty stretches of the Opus clock
 // must not dominate its statistics. Only the encoder gets this shorter copy.
-fn speaker_audio(pcm: &[i16]) -> Vec<i16> {
+pub(super) fn speaker_audio(pcm: &[i16]) -> Vec<i16> {
     const FRAME: usize = 960;
     let power = pcm
         .chunks(FRAME)

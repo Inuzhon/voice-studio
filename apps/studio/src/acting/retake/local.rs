@@ -2,7 +2,7 @@ use super::*;
 use std::io::Write;
 use std::process::Stdio;
 
-fn reference(s: &Session, line: &Line, round: u32) -> PathBuf {
+fn reference(s: &Session, line: &Line, round: u32) -> Result<PathBuf> {
     let root = &s.st.config.root;
     let dir = root.join("pause-sync").join(&s.base).join(&line.id);
     if round >= 2 && valid_role(&line.speaker) {
@@ -16,18 +16,31 @@ fn reference(s: &Session, line: &Line, round: u32) -> PathBuf {
                             .metadata()
                             .is_ok_and(|f| f.len() < 144_000))))
         {
-            return profile;
+            return Ok(profile);
         }
     }
-    if line.neighbour {
+    let original = if line.neighbour {
         root.join("clips").join(&line.id).join("original.wav")
     } else {
-        dir.join(if round % 2 == 1 {
-            "before.wav"
-        } else {
-            "original.wav"
-        })
+        dir.join("original.wav")
+    };
+    // The third, manually requested pass can help when both the old dub and
+    // the untrimmed source sounded unlike the actor. Keep the game WAV intact.
+    if round == 3 && original.is_file() {
+        let pcm = voice_core::audio::read(&original)?;
+        let active = select::speaker_audio(&pcm);
+        if active.len() < pcm.len() && voice_analysis::similarity::active(&active).is_ok() {
+            let file = s.dir.join(format!("local/references/{}-q3.wav", line.id));
+            let bytes = voice_core::audio::encoded(&active)?;
+            voice_live::atomic(&file, &bytes, true)?;
+            return Ok(file);
+        }
     }
+    Ok(if !line.neighbour && round % 2 == 1 {
+        dir.join("before.wav")
+    } else {
+        original
+    })
 }
 
 pub(super) fn run(
@@ -80,7 +93,7 @@ pub(super) fn run(
             continue;
         }
         let job = line.job(round, String::new(), String::new());
-        let reference = reference(s, line, round);
+        let reference = reference(s, line, round)?;
         if !reference.is_file() {
             continue;
         }
