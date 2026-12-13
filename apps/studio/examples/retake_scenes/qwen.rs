@@ -3,10 +3,56 @@
 use super::*;
 use voice_analysis::{emotion, similarity};
 
+// GigaAM sometimes writes the bilingual spoken name in Latin letters.
+// Normalise that whole token only. A single "l" is not a match.
+pub(super) fn words(text: &str) -> Vec<String> {
+    let mut list = asr::words(text);
+    for token in &mut list {
+        if token == "lu" {
+            *token = "лу".to_owned();
+        }
+    }
+    list
+}
+
+// The isolated phrase must pass exact ASR both before and after timing.
+// In the mix, a homophone is admissible only for a verbatim excerpt when
+// the same complete word sequence occurred in both original recordings.
+pub(super) fn preserved(check: &Value, heard: &[String]) -> bool {
+    let Some(phrase) = check["newText"].as_str() else {
+        return true;
+    };
+    let expected = words(phrase);
+    if expected.is_empty() {
+        return false;
+    }
+    let source = words(check["sourceAsr"].as_str().unwrap_or_default());
+    let previous = words(check["before"].as_str().unwrap_or_default());
+    heard.windows(expected.len()).any(|segment| {
+        if segment == expected {
+            return true;
+        }
+        if !check["keep"].is_string()
+            || !source.windows(expected.len()).any(|s| s == segment)
+            || !previous.windows(expected.len()).any(|s| s == segment)
+        {
+            return false;
+        }
+        let differences = expected
+            .iter()
+            .zip(segment)
+            .filter(|(a, b)| a != b)
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect::<Vec<_>>();
+        matches!(differences.as_slice(), [("ни", "не")] | [("не", "ни")])
+    })
+}
+
 struct Take<'a> {
     key: &'a str,
     text: &'a str,
-    seed: u64,
+    seed: Option<u64>,
+    keep: Option<&'a str>,
     reference: PathBuf,
     wav: PathBuf,
 }
@@ -39,10 +85,65 @@ fn queued<'a>(line: &'a str, dir: &Path, studio: &Path, cue: &Cue) -> Result<Opt
     Ok(Some(Take {
         key,
         text,
-        seed: seed.parse()?,
+        seed: Some(seed.parse()?),
+        keep: None,
         reference: raw,
         wav,
     }))
+}
+
+// Optional phrases.tsv: cue-pN, retained word ranges (1-based, inclusive),
+// shortened text. Only isolated same-role audio is eligible. Require a real
+// low-energy pause between recognised words on each side of an omission.
+fn excerpt(files: &Files, cue: &Cue, take: &Take, keep: &str) -> Result<Vec<i16>> {
+    let raw = audio::read(&take.reference)?;
+    let original = recognise(files.model, files.stage, &raw, &cue.text)?;
+    let source = asr::words(&cue.text);
+    ensure!(
+        source.len() == original.words.len(),
+        "GigaAM не разделил исходные слова"
+    );
+    let points = cuts(&raw, &original.words, 90.);
+    let edge = |n: usize| -> Result<usize> {
+        if n == 0 {
+            return Ok(0);
+        }
+        if n == source.len() {
+            return Ok(raw.len());
+        }
+        let a = (original.words[n - 1].end * 48000.) as usize;
+        let b = (original.words[n].start * 48000.) as usize;
+        points
+            .iter()
+            .copied()
+            .find(|&x| {
+                x >= a + 5 * MS
+                    && x + 5 * MS <= b.min(raw.len())
+                    && power(&raw[x - 5 * MS..x + 5 * MS]) < 180. * 180.
+            })
+            .with_context(|| format!("Нет паузы после слова {n}"))
+    };
+    let mut heard = Vec::new();
+    let mut joined = vec![];
+    let mut last = 0;
+    for pair in keep.split(',') {
+        let (a, b) = pair.split_once('-').context("Нужен диапазон слов")?;
+        let (a, b) = (a.parse::<usize>()?, b.parse::<usize>()?);
+        ensure!(a > last && a <= b && b <= source.len());
+        let part = edge(a - 1)?..edge(b)?;
+        ensure!(!part.is_empty(), "Проверь время слов");
+        let range = trim(&raw, part, 90.);
+        ensure!(!range.is_empty());
+        for (i, &sample) in raw[range.clone()].iter().enumerate() {
+            let gain = i.min(range.len() - 1 - i).min(3 * MS);
+            joined.push((i32::from(sample) * gain as i32 / (3 * MS) as i32) as i16);
+        }
+        joined.resize(joined.len() + 55 * MS, 0);
+        heard.extend_from_slice(&source[a - 1..b]);
+        last = b;
+    }
+    ensure!(heard == asr::words(take.text), "Порядок слов изменён");
+    Ok(joined)
 }
 
 // If the cue started in a previous route, keep its entire opening sentence,
@@ -188,7 +289,10 @@ fn attempt(
     let use_range = freeze..current.len();
     let windows = slots(use_range.clone(), &busy);
     let temp = tempfile::tempdir_in(files.stage)?;
-    let mut raw = audio::convert(&take.wav, &temp.path().join("input.wav"), "anull")?;
+    let mut raw = match take.keep {
+        Some(keep) => excerpt(files, cue, take, keep)?,
+        None => audio::convert(&take.wav, &temp.path().join("input.wav"), "anull")?,
+    };
     similarity::active(&raw)?;
     let levels = audio::measure(&raw);
     let target = audio::measure(&current[use_range.clone()]).rms;
@@ -202,7 +306,11 @@ fn attempt(
         *x = (f64::from(*x) * gain).round() as i16;
     }
     let spoken = recognise(files.model, files.stage, &raw, take.text)?;
-    ensure!(spoken.exact, "GigaAM до монтажа «{}»", spoken.text);
+    ensure!(
+        words(&spoken.text) == words(take.text),
+        "GigaAM до монтажа «{}»",
+        spoken.text
+    );
     let mut last = None;
     let mut found = None;
     for floor in [90., 170., 245.] {
@@ -246,7 +354,11 @@ fn attempt(
     next[target_samples].copy_from_slice(&updated);
     let phrase = format!("{}{}", first, take.text);
     let actual = recognise(files.model, files.stage, &new, &phrase)?;
-    ensure!(actual.exact, "GigaAM после монтажа «{}»", actual.text);
+    ensure!(
+        words(&actual.text) == words(&phrase),
+        "GigaAM после монтажа «{}»",
+        actual.text
+    );
     let output = &new[use_range];
     similarity::active(output)?;
     let level = audio::measure(output);
@@ -254,9 +366,21 @@ fn attempt(
         level.peak <= -0.5 && (level.rms - target).abs() <= 7.,
         "Изменилась громкость голоса"
     );
+    // The scene clock can add seconds of silence. Compare speech only.
+    // For an excerpt, compare the same retained words before/after editing.
     let file = temp.path().join("voice.wav");
-    audio::write(&file, output)?;
-    let (voice, emotion) = check_voice(files, &take.reference, &file)?;
+    let reference = temp.path().join("reference.wav");
+    let anchor = if take.keep.is_some() {
+        raw
+    } else {
+        audio::read(&take.reference)?
+    };
+    for (path, data) in [(&reference, anchor.as_slice()), (&file, output)] {
+        let part = &data[trim(data, 0..data.len(), 170.)];
+        similarity::active(part)?;
+        audio::write(path, part)?;
+    }
+    let (voice, emotion) = check_voice(files, &reference, &file)?;
     println!(
         "  {} голос {:.1}, эмоции {:.1}, темп {:.2}",
         take.key,
@@ -265,8 +389,21 @@ fn attempt(
         speed
     );
     ensure!(voice >= 0.3, "Низкое сходство голоса");
-    let check = json!({"id":cue.id,"role":cue.role,"text":phrase,"before":old.text,"after":actual.text,
-        "newText":take.text,"speed":speed,"seed":take.seed,"source":take.key,"voiceScore":voice*100.,
+    let source_asr = if take.keep.is_some() {
+        Some(
+            recognise(
+                files.model,
+                files.stage,
+                &audio::read(&take.reference)?,
+                &cue.text,
+            )?
+            .text,
+        )
+    } else {
+        None
+    };
+    let check = json!({"id":cue.id,"role":cue.role,"text":phrase,"before":old.text,"after":actual.text,"sourceAsr":source_asr,
+        "newText":take.text,"speed":speed,"seed":take.seed,"source":take.key,"keep":take.keep,"voiceScore":voice*100.,
         "emotionScore":emotion*100.,"prefixMs":freeze/MS});
     Ok(Replacement {
         check,
@@ -288,6 +425,37 @@ pub(super) fn replace(
     ensure!(path.canonicalize()? == path);
     let lines = String::from_utf8(bounded(&path, 1 << 20)?)?;
     let mut best: Option<Replacement> = None;
+    let phrases = dir.join("phrases.tsv");
+    if phrases.try_exists()? {
+        ensure!(phrases.canonicalize()? == phrases);
+        for line in String::from_utf8(bounded(&phrases, 1 << 20)?)?.lines() {
+            let columns: Vec<_> = line.split('\t').collect();
+            let [key, keep, text] = columns.as_slice() else {
+                bail!("Неверная строка в phrases.tsv")
+            };
+            let (id, number) = key.split_once("-p").context("Проверь код отрывка")?;
+            ensure!(hex(id, 24) && number.parse::<u16>().is_ok());
+            if id != cue.id {
+                continue;
+            }
+            let reference = files.studio.join(format!("opening/raw/{id}.wav"));
+            ensure!(reference.canonicalize()? == reference);
+            let take = Take {
+                key,
+                text,
+                keep: Some(keep),
+                seed: None,
+                wav: reference.clone(),
+                reference,
+            };
+            match attempt(files, s, cue, current, track, &take) {
+                Ok(candidate) => {
+                    return Ok(Some((candidate.check, candidate.pcm, candidate.speed)));
+                }
+                Err(error) => println!("  {key} пропущено {error}"),
+            }
+        }
+    }
     for line in lines.lines() {
         let Some(take) = queued(line, dir, files.studio, cue)? else {
             continue;
@@ -306,6 +474,25 @@ pub(super) fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bilingual_name_requires_a_whole_token() {
+        assert_eq!(words("Лу, послушай!"), words("Lu послушай"));
+        assert_ne!(words("Лу"), words("l"));
+        assert_ne!(words("Лу"), words("lucia"));
+    }
+    #[test]
+    fn a_homophone_in_a_mix_requires_both_original_recordings() {
+        let mut check = json!({"newText":"и ни для кого","sourceAsr":"и не для кого",
+            "before":"и не для кого","keep":"1-4"});
+        let heard = words("и не для кого");
+        assert!(preserved(&check, &heard));
+        assert!(!preserved(&check, &words("и для кого")));
+        check["keep"] = Value::Null;
+        assert!(!preserved(&check, &heard));
+        check["keep"] = json!("1-4");
+        check["before"] = json!("и ни для кого");
+        assert!(!preserved(&check, &heard));
+    }
     #[test]
     fn overlapping_neighbour_survives_and_ambiguous_mixes_are_rejected() -> Result<()> {
         let old = [10, 20, 30, 40];

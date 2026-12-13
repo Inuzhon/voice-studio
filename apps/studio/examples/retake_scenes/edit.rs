@@ -455,6 +455,9 @@ pub(super) fn process(
     let mut result = json!({"id":s.route.id,"label":s.label,"kind":"scene","speaker":roles.join(" / "),"text":text,
         "status":"blocked","previous":s.route.take,"hash":null,"speed":speed,"afterLossMs":loss/MS,"checks":edits,"errors":errors,
         "lossMs":row["lossMs"],"before":row["before"],"reason":errors.first().map_or("Нужна новая реплика",String::as_str)});
+    if edits.iter().any(|e| e["keep"].is_string()) && !edits.iter().any(|e| e["seed"].is_number()) {
+        result["provider"] = json!("Монтаж сцены");
+    }
     if errors.is_empty() && !edits.is_empty() && loss == 0 {
         let after = recognise(model, stage, &next, "")?;
         let actual = recognise(model, stage, &game, "")?;
@@ -462,15 +465,9 @@ pub(super) fn process(
         let ratio = active(&next) as f64 / active(&s.before).max(1) as f64;
         result["after"] = json!(after.text);
         result["afterGame"] = json!(actual.text);
-        let heard = asr::words(&actual.text);
-        let preserved = edits
-            .iter()
-            .filter_map(|v| v["newText"].as_str())
-            .all(|phrase| {
-                let words = asr::words(phrase);
-                !words.is_empty() && heard.windows(words.len()).any(|w| w == words)
-            });
-        if asr::words(&after.text) == heard
+        let heard = qwen::words(&actual.text);
+        let preserved = edits.iter().all(|edit| qwen::preserved(edit, &heard));
+        if qwen::words(&after.text) == heard
             && preserved
             && (0.7..=1.2).contains(&ratio)
             && power_delta <= 3.
@@ -487,6 +484,10 @@ pub(super) fn process(
                 "Границы ролей сохранены, речь вне пауз, GigaAM проверил монтаж и его воспроизведение"
             );
         } else {
+            println!(
+                "  Сверка {}, активность {:.2}, громкость {:.1} дБ, GigaAM «{}» → «{}»",
+                s.label, ratio, power_delta, after.text, actual.text
+            );
             result["status"] = json!("review");
             result["reason"] = if preserved {
                 json!("Сверь распознавание или уровень речи канала")
