@@ -34,9 +34,9 @@ struct Sentences {
 }
 impl Sentences {
     fn add(&mut self, text: &str, flags: u8) {
-        for i in 0..8 {
+        for (i, count) in self.counts.iter_mut().enumerate() {
             if flags & (1 << i) != 0 {
-                self.counts[i].add(text);
+                count.add(text);
             }
         }
         if let Some(f) = self.exact.get_mut(text) {
