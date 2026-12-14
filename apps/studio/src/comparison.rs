@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 
+mod native;
+pub(super) use native::run as compare_native;
 mod report;
 type Groups = BTreeMap<String, Vec<f32>>;
 pub(super) const MODES: [&str; 4] = ["vox/line", "vox/fixed", "zonos/line", "zonos/fixed"];

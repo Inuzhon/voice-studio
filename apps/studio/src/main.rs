@@ -719,6 +719,12 @@ fn main() -> Result<()> {
             std::env::args().nth(2).as_deref().unwrap_or("scan"),
         );
     }
+    if std::env::args().nth(1).as_deref() == Some("--compare-native") {
+        return comparison::compare_native(
+            &config.root,
+            &std::env::args().skip(2).collect::<Vec<_>>(),
+        );
+    }
     if std::env::args().nth(1).as_deref() == Some("--qwen-night") {
         return night::run(&config.root, std::env::args().any(|a| a == "--dry-run"));
     }

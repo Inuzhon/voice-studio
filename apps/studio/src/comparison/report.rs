@@ -83,7 +83,7 @@ fn selection_stats(rows: &[Row], picks: &BTreeMap<&str, &str>) -> Result<serde_j
     }
     Ok(json!(results))
 }
-fn summary(rows: &[&Row]) -> Result<serde_json::Value> {
+pub(super) fn summary(rows: &[&Row]) -> Result<serde_json::Value> {
     let mut pairs = vec![];
     let mut correct_pairs = vec![];
     for (i, a) in rows.iter().enumerate() {
