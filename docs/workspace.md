@@ -21,6 +21,7 @@
 | [voice-project](../crates/voice-project/src) | Каталог реплик, главы, версии профилей персонажей, дубли, рецепты монтажа, история и рейтинг |
 | [voice-providers](../crates/voice-providers/src) | ElevenLabs, OpenRouter, Fish Audio и Yandex SpeechKit, хранение ключей и учёт расходов |
 | [voice-engine](../crates/voice-engine/src) | Выбор модели, запуск Qwen3-TTS, VoxCPM2, ZONOS3 и однократное выполнение подтверждённых запросов |
+| [voice-inference](inference.md) | Клиент без зависимостей от нейросетей и отдельная программа для распознавания, сравнения голосов, эмоций и синтеза на CPU или CUDA |
 | [voice-jobs](../crates/voice-jobs/src) | Приоритеты, отмена, журнал очереди и восстановление после перезапуска |
 | [voice-live](../crates/voice-live/src) | Протокол VOICE1, публикация и возврат дублей, журнал игры и библиотека опубликованных записей |
 | [voice-pipeline](../crates/voice-pipeline/src) | Порядок реплик главы, подбор вариантов, проверка речи и рекомендация лучшего дубля |
