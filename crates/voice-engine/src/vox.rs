@@ -1,4 +1,4 @@
-//! Local OpenBMB VoxCPM2. The isolated interpreter runs the installed CLI.
+//! Local OpenBMB VoxCPM2 via the native worker or the classic isolated CLI.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -32,13 +32,20 @@ fn device() -> Result<String> {
 }
 
 fn check(root: &Path) -> Result<()> {
-    ensure!(
-        root.join(PYTHON).is_file()
-            && root
-                .join("runtime/Lib/site-packages/voxcpm/cli.py")
-                .is_file(),
-        "Требуется установка VoxCPM2"
-    );
+    if voice_inference::enabled() {
+        ensure!(
+            voice_inference::worker(device()? == "cuda").is_file(),
+            "Нет модуля voice-inference для выбранного устройства"
+        );
+    } else {
+        ensure!(
+            root.join(PYTHON).is_file()
+                && root
+                    .join("runtime/Lib/site-packages/voxcpm/cli.py")
+                    .is_file(),
+            "Требуется установка VoxCPM2"
+        );
+    }
     for &(path, size) in FILES {
         let len = fs::metadata(root.join(path))
             .ok()
@@ -109,6 +116,28 @@ pub fn synth(
     ensure!(!output.try_exists()?, "Файл дубля уже существует");
     let parent = output.parent().context("Укажи каталог дубля")?;
     fs::create_dir_all(parent)?;
+    if voice_inference::enabled() {
+        use voice_inference::{Model, Request};
+        let cuda = match device()?.as_str() {
+            "auto" => voice_inference::worker(true).is_file(),
+            "cuda" => true,
+            _ => false,
+        };
+        voice_inference::execute(
+            root.parent().context("Нет каталога моделей")?,
+            Request::Synth {
+                model: Model::Vox,
+                cuda,
+                text: text.to_owned(),
+                style: style.to_owned(),
+                reference: reference.map(std::path::absolute).transpose()?,
+                output: output.clone(),
+                seed: rand::random(),
+            },
+        )?;
+        ensure!(output.is_file(), "Нет WAV после синтеза");
+        return Ok(());
+    }
     let work = tempfile::tempdir_in(parent)?;
     let wav = work.path().join("take.wav");
     let mut log = tempfile::tempfile_in(work.path())?;

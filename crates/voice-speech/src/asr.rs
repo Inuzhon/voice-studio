@@ -40,6 +40,14 @@ pub fn worker(root: &Path) -> std::path::PathBuf {
 }
 const WEIGHTS: &str = "weights/v4_ctc.ckpt";
 pub fn installed(root: &Path) -> bool {
+    if voice_inference::enabled() {
+        return voice_inference::worker(false).is_file()
+            && root.parent().is_some_and(|p| {
+                p.join(voice_inference::GIGAAM)
+                    .metadata()
+                    .is_ok_and(|f| f.len() == 940_312_291)
+            });
+    }
     worker(root).is_file()
         && root
             .join(WEIGHTS)
@@ -151,6 +159,16 @@ pub fn vector(root: &Path, wav: &Path) -> Result<Vec<f32>> {
     )?)
 }
 fn infer(root: &Path, wav: &Path, operation: &str) -> Result<serde_json::Value> {
+    if voice_inference::enabled() {
+        use voice_inference::Request;
+        let path = std::path::absolute(wav)?;
+        let request = match operation {
+            "speaker" => Request::Speaker { path },
+            "speech" => Request::Speech { path },
+            _ => bail!("Неизвестный анализ"),
+        };
+        return voice_inference::execute(root.parent().context("Нет каталога моделей")?, request);
+    }
     let mut slot = WORKER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(w) = slot.as_mut()
         && w.child.try_wait()?.is_some()

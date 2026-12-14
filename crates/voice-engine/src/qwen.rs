@@ -44,24 +44,7 @@ pub fn is_qwen(name: &str) -> bool {
     Variant::parse(name).is_some()
 }
 
-#[cfg(windows)]
-pub fn available() -> Result<u64> {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut m = MEMORYSTATUSEX {
-        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: the OS fills the local, correctly sized structure.
-    ensure!(
-        unsafe { GlobalMemoryStatusEx(&mut m) } != 0,
-        "GlobalMemoryStatusEx"
-    );
-    Ok(m.ullAvailPageFile.min(m.ullAvailPhys))
-}
-#[cfg(not(windows))]
-pub fn available() -> Result<u64> {
-    anyhow::bail!("Требуется Windows")
-}
+pub use voice_inference::available_memory as available;
 
 pub fn worker(dir: &Path, single: bool) -> std::path::PathBuf {
     let exe = env::current_exe().ok();
@@ -75,12 +58,23 @@ fn worker_at(dir: &Path, single: bool, exe: Option<&Path>) -> std::path::PathBuf
         .unwrap_or_else(|| dir.join(target).join("release/qwen-batch.exe"))
 }
 pub fn generator(root: &Path, single: bool) -> Result<Command> {
+    if voice_inference::enabled() {
+        ensure!(
+            single,
+            "Для старого сравнения --qwen-night выбери VOICE_STUDIO_INFERENCE=legacy"
+        );
+        return voice_inference::command(root, false);
+    }
     command(root, single, false)
 }
 pub fn draft_worker(root: &Path, dir: &Path) -> Result<Command> {
     let readiness = status(root, Variant::LargeCuda);
     ensure!(readiness.starts_with("OK"), "{readiness}");
-    let mut cmd = command(root, true, true)?;
+    let mut cmd = if voice_inference::enabled() {
+        voice_inference::command(root, true)?
+    } else {
+        command(root, true, true)?
+    };
     cmd.arg("--draft-17-cuda")
         .arg(dir)
         .env("CUDA_VISIBLE_DEVICES", "0")
@@ -141,13 +135,23 @@ pub fn status(root: &Path, mode: Variant) -> String {
         ("weights", 1_829_344_272, 14)
     };
     let weights = q.join(folder);
-    if !worker(&q, true).is_file() {
+    let native = voice_inference::enabled();
+    if native && !voice_inference::worker(mode.cuda()).is_file() {
+        return if mode.cuda() {
+            "Нужен модуль voice-inference-cuda"
+        } else {
+            "Нужен модуль voice-inference"
+        }
+        .into();
+    }
+    if !native && !worker(&q, true).is_file() {
         return "Нужен модуль qwen-batch".into();
     }
-    if !q.join("runtime/pyvenv.cfg").is_file()
-        || !q
-            .join("runtime/Lib/site-packages/qwen_tts/__init__.py")
-            .is_file()
+    if !native
+        && (!q.join("runtime/pyvenv.cfg").is_file()
+            || !q
+                .join("runtime/Lib/site-packages/qwen_tts/__init__.py")
+                .is_file())
     {
         return "Установи окружение Qwen3-TTS".into();
     }
@@ -188,6 +192,9 @@ pub fn status(root: &Path, mode: Variant) -> String {
     }
 }
 pub fn cuda_installed(root: &Path) -> bool {
+    if voice_inference::enabled() {
+        return voice_inference::worker(true).is_file();
+    }
     [
         "torch/lib/torch_cuda.dll",
         "torch/__init__.py",
@@ -208,6 +215,28 @@ pub fn render(root: &Path, mode: Variant, text: &str, reference: &Path, out: &Pa
         !text.trim().is_empty() && text.len() <= 8192,
         "Проверь длину текста"
     );
+    if voice_inference::enabled() {
+        use voice_inference::{Model, Request};
+        let model = if mode.large() {
+            Model::Qwen17
+        } else {
+            Model::Qwen
+        };
+        voice_inference::execute(
+            root,
+            Request::Synth {
+                model,
+                cuda: mode.cuda(),
+                text: text.to_owned(),
+                style: String::new(),
+                reference: Some(std::path::absolute(reference)?),
+                output: std::path::absolute(out)?,
+                seed: rand::random(),
+            },
+        )?;
+        ensure!(out.is_file(), "Нет WAV после синтеза");
+        return Ok(());
+    }
     let mut child = command(root, true, mode.cuda())?
         .arg(mode.flag())
         .arg(reference)

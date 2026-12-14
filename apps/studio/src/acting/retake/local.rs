@@ -125,8 +125,9 @@ pub(super) fn run(
     let mut data = Vec::new();
     for (index, (_, _, key, text, reference, seed)) in list.iter().enumerate() {
         let record = folder.join(format!("{key}.json"));
-        // The worker sets one RNG seed for a whole CPU group.
-        let meta = json!({"text":text,"seed":seed,"batchSeed":list[index/8*8].5,"batchIndex":index%8,
+        // Candle samples each line independently. PyTorch seeds a group of eight.
+        let group = if voice_inference::enabled() { 1 } else { 8 };
+        let meta = json!({"text":text,"seed":seed,"batchSeed":list[index/group*group].5,"batchIndex":index%group,
             "reference":blake3::hash(&fs::read(reference)?).to_string(),"model":"Qwen3-TTS 0.6B CPU"});
         save(&record, &meta)?;
         writeln!(data, "{key}\t{seed}\t{}\t{text}", reference.display())?;

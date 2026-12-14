@@ -78,6 +78,23 @@ pub fn detect(dir: &Path, executable: &Path, path: &Path) -> Result<Value> {
         top(&data)?;
         return Ok(data);
     }
+    let data = if voice_inference::enabled() {
+        voice_inference::execute(
+            dir.parent().context("Нет каталога моделей")?,
+            voice_inference::Request::Emotion {
+                path: std::path::absolute(path)?,
+            },
+        )?
+    } else {
+        legacy(dir, executable, path)?
+    };
+    top(&data)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&cache)?;
+    serde_json::to_writer_pretty(&mut tmp, &data)?;
+    tmp.persist(dest)?;
+    Ok(data)
+}
+fn legacy(dir: &Path, executable: &Path, path: &Path) -> Result<Value> {
     let mut guard = WORKER.lock().unwrap_or_else(|e| e.into_inner());
     if guard
         .as_ref()
@@ -92,9 +109,6 @@ pub fn detect(dir: &Path, executable: &Path, path: &Path) -> Result<Value> {
             return Err(e);
         }
     };
-    let mut tmp = tempfile::NamedTempFile::new_in(&cache)?;
-    serde_json::to_writer_pretty(&mut tmp, &data)?;
-    tmp.persist(dest)?;
     Ok(data)
 }
 /// Select the most likely class, rejecting invalid worker and cache responses.

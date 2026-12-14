@@ -264,7 +264,7 @@ fn record(st: &Studio, folder: &Path, jobs: &[&Job]) -> Result<()> {
     send?;
     ensure!(
         result?.success(),
-        "Проверь модуль qwen-batch и доступную память"
+        "Проверь модуль синтеза Qwen и доступную память"
     );
     Ok(())
 }

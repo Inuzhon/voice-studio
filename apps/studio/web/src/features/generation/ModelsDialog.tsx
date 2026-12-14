@@ -15,6 +15,7 @@ interface Asset {
   guide: string
 }
 interface Library {
+  native?: boolean
   free: number
   items: Asset[]
   job?: { id: string; active: boolean; error: boolean; message: string; total: number; done: number }
@@ -125,8 +126,10 @@ export function ModelsDialog({ close }: { close: () => void }) {
           </section>
         ))}
         <small>
-          Для обработки звука нужен FFmpeg. Для установки Python нужен uv. Загрузки продолжатся, пока
-          студия запущена.
+          {data?.native
+            ? 'Модели работают через Rust. Для обработки звука нужен FFmpeg.'
+            : 'Для обработки звука нужен FFmpeg. Для установки Python нужен uv.'}{' '}
+          Загрузки продолжатся, пока студия запущена.
         </small>
       </div>
     </Modal>

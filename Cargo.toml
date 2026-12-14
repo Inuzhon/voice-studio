@@ -7,6 +7,7 @@ default-members = [
     "crates/voice-analysis", "crates/voice-project", "crates/voice-providers",
     "crates/voice-engine", "crates/voice-jobs", "crates/voice-live", "crates/voice-pipeline",
     "crates/voice-pack", "crates/opus-index", "crates/panel", "crates/zonos100",
+    "crates/voice-inference",
 ]
 
 [workspace.package]
@@ -18,6 +19,7 @@ publish = false
 voice-mods = { path = "mods" }
 voice-core = { path = "crates/voice-core" }
 voice-speech = { path = "crates/voice-speech" }
+voice-inference = { path = "crates/voice-inference" }
 voice-analysis = { path = "crates/voice-analysis" }
 voice-project = { path = "crates/voice-project" }
 voice-providers = { path = "crates/voice-providers" }

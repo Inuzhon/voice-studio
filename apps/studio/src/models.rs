@@ -86,9 +86,10 @@ impl Model {
         if self.id == "qwen17" { "qwen" } else { self.id }
     }
     fn files(&self) -> impl Iterator<Item = Asset> {
-        include_str!("model-files.txt")
+        let prefix = self.source().0;
+        voice_inference::FILES
             .lines()
-            .filter(|l| l.starts_with(self.prefix))
+            .filter(move |l| l.starts_with(prefix))
             .map(|l| {
                 let mut s = l.split_whitespace();
                 Asset {
@@ -98,6 +99,13 @@ impl Model {
                 }
             })
     }
+    fn source(&self) -> (&'static str, &'static str) {
+        if self.id == "gigaam" && voice_inference::enabled() {
+            ("gigaam/onnx/", voice_inference::GIGAAM_URL)
+        } else {
+            (self.prefix, self.base)
+        }
+    }
     fn needed(&self, root: &Path) -> u64 {
         self.files()
             .filter(|a| !a.present(root))
@@ -106,6 +114,18 @@ impl Model {
     }
     fn runtime(&self, root: &Path) -> &'static str {
         let has = |p: &str| root.join(p).is_file();
+        if voice_inference::enabled() && self.id != "zonos" {
+            let exe = voice_inference::worker(false);
+            return if !exe.is_file() {
+                "Нужен модуль voice-inference"
+            } else if matches!(self.id, "emotion" | "speaker" | "gigaam")
+                && !exe.with_file_name("onnxruntime.dll").is_file()
+            {
+                "Нужна библиотека onnxruntime.dll"
+            } else {
+                ""
+            };
+        }
         match self.runtime_id() {
             "emotion"
                 if bundled("emotion/Emotion.exe").is_none() && !has("emotion/bin/Emotion.exe") =>
@@ -130,6 +150,9 @@ impl Model {
         }
     }
     fn env_ready(&self, root: &Path) -> bool {
+        if voice_inference::enabled() {
+            return true;
+        }
         let module = match self.runtime_id() {
             "gigaam" => "gigaam/__init__.py",
             "qwen" => "qwen_tts/__init__.py",
@@ -256,7 +279,8 @@ fn download(root: &Path, m: &Model) -> Result<()> {
             a.verify(&dest)?;
             continue;
         }
-        let url = format!("{}{}", m.base, a.path.strip_prefix(m.prefix).unwrap());
+        let (prefix, base) = m.source();
+        let url = format!("{}{}", base, a.path.strip_prefix(prefix).unwrap());
         update(|p| p.message = format!("Загрузка · {}", a.path));
         let curl = PathBuf::from(env::var_os("SystemRoot").context("Нужна Windows")?)
             .join("System32/curl.exe");
@@ -414,7 +438,11 @@ pub fn api(root: &Path, v: &Value) -> Result<Value> {
             v["confirmed"] == true && matches!(action, "install" | "verify" | "runtime"),
             "Подтверди действие"
         );
-        ensure!(action != "runtime" || matches!(m.runtime_id(), "vox" | "qwen" | "gigaam"));
+        ensure!(
+            action != "runtime"
+                || (!voice_inference::enabled()
+                    && matches!(m.runtime_id(), "vox" | "qwen" | "gigaam"))
+        );
         let mut job = JOB.lock().unwrap();
         ensure!(
             !job.as_ref().is_some_and(|p| p.active)
@@ -453,11 +481,13 @@ pub fn api(root: &Path, v: &Value) -> Result<Value> {
             json!({
                 "id":m.id, "name":m.name, "bytes":m.files().map(|a|a.bytes).sum::<u64>(),
                 "needed":m.needed(root), "runtime":m.runtime(root),
-                "canSetup":!m.env_ready(root), "guide":m.guide, "source":m.base
+                "canSetup":!m.env_ready(root), "guide":m.guide, "source":m.source().1
             })
         })
         .collect::<Vec<_>>();
-    Ok(json!({"items":items,"job":job,"free":fs2::available_space(root)?}))
+    Ok(
+        json!({"items":items,"job":job,"free":fs2::available_space(root)?,"native":voice_inference::enabled()}),
+    )
 }
 fn verify(root: &Path, m: &Model) -> Result<()> {
     for a in m.files() {
@@ -494,12 +524,21 @@ pub fn check_package() -> Result<()> {
         "opus-index.exe",
         ".env.example",
         "Play-Voice.cmd",
-        "workers/gigaam-worker.exe",
-        "workers/qwen-batch.exe",
-        "workers/emotion/Emotion.exe",
-        "workers/emotion/onnxruntime.dll",
     ] {
         ensure!(dir.join(file).is_file(), "Нет {file}");
+    }
+    let workers: &[&str] = if dir.join("workers/voice-inference.exe").is_file() {
+        &["voice-inference.exe", "onnxruntime.dll"]
+    } else {
+        &[
+            "gigaam-worker.exe",
+            "qwen-batch.exe",
+            "emotion/Emotion.exe",
+            "emotion/onnxruntime.dll",
+        ]
+    };
+    for file in workers {
+        ensure!(dir.join("workers").join(file).is_file(), "Нет {file}");
     }
     for m in MODELS {
         ensure!(m.files().count() > 0, "Нет файлов модели {}", m.id);

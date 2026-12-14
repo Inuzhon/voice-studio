@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 // Runs from the repository root. A checkout or an existing data folder is never copied.
-if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || !File.Exists("apps/studio/src/model-files.txt"))
+if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess || !File.Exists("crates/voice-inference/model-files.txt"))
     throw new InvalidOperationException("Run in Voice Studio on Windows x64.");
 if (args.Length > 1 || args.Length == 1 && args[0] != "--dry-run")
     throw new ArgumentException("Expected --dry-run or no arguments");

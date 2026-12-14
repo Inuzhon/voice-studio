@@ -9,6 +9,7 @@ opus-index = { path = "../../crates/opus-index" }
 opus-pure = "=0.2.4"
 voice-core.workspace = true
 voice-speech.workspace = true
+voice-inference.workspace = true
 voice-analysis.workspace = true
 voice-project.workspace = true
 voice-providers.workspace = true

@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+voice-inference.workspace = true
 voice-core.workspace = true
 voice-speech.workspace = true
 voice-providers.workspace = true
