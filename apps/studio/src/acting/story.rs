@@ -17,8 +17,7 @@ fn unplaced(row: &Line) -> bool {
 
 pub(super) fn allowed(row: &Line, t: &Trial) -> bool {
     row.status == "single"
-        && ((row.story.is_some() && t.mode == "story")
-            || (unplaced(row) && t.mode == "scripted" && t.profile.starts_with("profile:")))
+        && ((row.story.is_some() && t.mode == "story") || (unplaced(row) && t.mode == "scripted"))
         && !police::chase(row)
         && row.id == t.id
         && (t.profile.starts_with("profile:") || t.profile.starts_with("stock:"))
@@ -64,6 +63,48 @@ pub(super) fn receipt_matches(t: &Trial, paid: &Value) -> bool {
     expected["id"] = json!(source);
     expected["key"] = json!(original);
     paid == &expected
+}
+
+#[test]
+fn unplaced_stock_needs_a_unique_scripted_line() -> Result<()> {
+    let id = "a".repeat(24);
+    let mut t: Trial = serde_json::from_value(json!({
+        "id":id,"key":format!("guest-{id}-scripted"),"role":"guest","mode":"scripted",
+        "profile":"stock:Alex","voice":"test","text":"Да.","tag":"calm",
+        "tuning":{"similarity":90,"stability":50,"seed":5}
+    }))?;
+    let mut row = Line {
+        id,
+        label: "GREETING_1".into(),
+        archive: "pack/story000/story000.rpf".into(),
+        bank: "audio/sfx/story000.speech.scripted.greetings".into(),
+        status: "single".into(),
+        samples: 48000,
+        ambient: None,
+        story: None,
+        original_text: Default::default(),
+        wave: String::new(),
+        stream: String::new(),
+        hint: String::new(),
+        ru: String::new(),
+        en: String::new(),
+        container: String::new(),
+        selector: String::new(),
+        search: String::new(),
+    };
+    assert!(allowed(&row, &t));
+    t.mode = "story".into();
+    assert!(!allowed(&row, &t));
+    t.mode = "scripted".into();
+    row.status = "ambiguous".into();
+    assert!(!allowed(&row, &t));
+    row.status = "single".into();
+    row.ambient = Some("pedestrian".into());
+    assert!(!allowed(&row, &t));
+    row.ambient = None;
+    row.bank = "audio/sfx/story000.speech.other".into();
+    assert!(!allowed(&row, &t));
+    Ok(())
 }
 
 #[test]
@@ -119,10 +160,7 @@ pub(super) fn plan(st: &Studio, dir: &Path) -> Result<()> {
     for p in parts {
         let row = st.catalog.get(&p.id)?;
         let mode = if let Some(label) = p.scripted_label {
-            ensure!(
-                unplaced(row) && row.label == label && p.stock.is_none(),
-                "Проверь метку {label}"
-            );
+            ensure!(unplaced(row) && row.label == label, "Проверь метку {label}");
             "scripted"
         } else {
             ensure!(row.story.is_some(), "Нет главы для {}", row.label);

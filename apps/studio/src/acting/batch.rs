@@ -356,9 +356,15 @@ pub(super) fn run_batch(
             }
             continue;
         }
-        if !premade && job.mode == "story" && job.profile.starts_with("stock:") {
+        if !premade && job.profile.starts_with("stock:") {
             ensure!(
                 story::allowed(st.catalog.get(&job.id)?, job)
+                    && job.key == format!("{}-{}-{}", job.role, job.id, job.mode)
+                    && !st
+                        .config
+                        .root
+                        .join(format!("lead-cast/{}-eleven.json", job.role))
+                        .try_exists()?
                     && voices
                         .iter()
                         .any(|v| story::stock(v, &job.profile[6..]) && v["id"] == job.voice),

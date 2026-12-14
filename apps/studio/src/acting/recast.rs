@@ -127,8 +127,8 @@ fn stock_assignment(job: &batch::Trial, standalone: bool, previous: &str) -> Res
     ensure!(
         standalone
             && previous.is_empty()
-            && job.mode == "story"
-            && job.key == format!("{}-{}-story", job.role, job.id)
+            && matches!(job.mode.as_str(), "story" | "scripted")
+            && job.key == format!("{}-{}-{}", job.role, job.id, job.mode)
             && !name.is_empty()
             && name.len() <= 64
             && name.chars().all(|c| c.is_alphabetic() || c == '-')
@@ -423,7 +423,13 @@ mod tests {
         assert!(stock_assignment(&job, true, &"b".repeat(64)).is_err());
         job.mode = "scripted".into();
         assert!(stock_assignment(&job, true, "").is_err());
+        job.key = format!("guest-{}-scripted", job.id);
+        assert_eq!(stock_assignment(&job, true, "")?.voice, job.voice);
+        job.mode = "police".into();
+        job.key = format!("guest-{}-police", job.id);
+        assert!(stock_assignment(&job, true, "").is_err());
         job.mode = "story".into();
+        job.key = format!("guest-{}-story", job.id);
         job.profile = "stock:".into();
         assert!(stock_assignment(&job, true, "").is_err());
         job.profile = "stock:Alex".into();
